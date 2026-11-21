@@ -1,0 +1,274 @@
+package dev.cmarco.weather.ui
+
+import android.text.format.DateFormat
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.lerp
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.dp
+import dev.cmarco.weather.data.Weather
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+private val GutterLeft = 34.dp
+private val GutterBottom = 18.dp
+private val PadTop = 6.dp
+
+/** Hourly temperature for yesterday, today and tomorrow on a shared 0–24h axis. Drag to read values. */
+@Composable
+fun TempChart(weather: Weather, modifier: Modifier = Modifier) {
+    val colors = dayColors()
+    val ink = MaterialTheme.colorScheme.onSurface
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val grid = MaterialTheme.colorScheme.outlineVariant
+    val surface = MaterialTheme.colorScheme.surfaceContainer
+    val labelStyle = MaterialTheme.typography.labelSmall.copy(color = muted)
+    val measurer = rememberTextMeasurer()
+    val is24h = DateFormat.is24HourFormat(LocalContext.current)
+
+    // Each series runs 0..24: the point at 24:00 is the next day's midnight reading.
+    val series = remember(weather) {
+        weather.days.mapIndexed { i, day ->
+            day.hourly + listOf(weather.days.getOrNull(i + 1)?.hourly?.firstOrNull())
+        }
+    }
+    val values = series.flatten().filterNotNull()
+    var selectedHour by remember(weather) { mutableStateOf<Int?>(null) }
+
+    Column(modifier) {
+        // Legend doubles as the readout for the selected hour.
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().padding(start = 8.dp, bottom = 4.dp),
+        ) {
+            DayNames.forEachIndexed { i, name ->
+                LegendSwatch(i, colors[i])
+                Spacer(Modifier.width(4.dp))
+                Text(name, style = MaterialTheme.typography.labelMedium, color = muted)
+                selectedHour?.let { h ->
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        formatTemp(series[i].getOrNull(h)),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = ink,
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+            }
+        }
+
+        if (values.isEmpty()) return@Column
+
+        val (lo, hi, step) = remember(values) { yScale(values.min(), values.max()) }
+
+        Canvas(
+            Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .semantics { contentDescription = "Hourly temperature for yesterday, today and tomorrow" }
+                .pointerInput(weather) {
+                    val left = GutterLeft.toPx()
+                    fun pick(x: Float) {
+                        val frac = ((x - left) / (size.width - left)).coerceIn(0f, 1f)
+                        selectedHour = (frac * 24).roundToInt()
+                    }
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        pick(down.position.x)
+                        drag(down.id) {
+                            pick(it.position.x)
+                            it.consume()
+                        }
+                    }
+                }
+        ) {
+            val left = GutterLeft.toPx()
+            val top = PadTop.toPx()
+            val plotW = size.width - left
+            val plotH = size.height - top - GutterBottom.toPx()
+            fun x(hour: Float) = left + plotW * hour / 24f
+            fun y(v: Double) = top + plotH * (1f - ((v - lo) / (hi - lo)).toFloat())
+
+            // Horizontal grid + y labels
+            var tick = lo
+            while (tick <= hi + 1e-6) {
+                val ty = y(tick)
+                drawLine(grid, Offset(left, ty), Offset(size.width, ty), strokeWidth = 1.dp.toPx())
+                val text = measurer.measure("${tick.roundToInt()}°", labelStyle)
+                drawText(text, topLeft = Offset(left - text.size.width - 6.dp.toPx(), ty - text.size.height / 2f))
+                tick += step
+            }
+            // x labels; while scrubbing, the selected time replaces any axis label it would collide with.
+            val labelY = top + plotH + 4.dp.toPx()
+            val gap = 8.dp.toPx()
+            val selected = selectedHour?.let { h ->
+                val text = measurer.measure(
+                    hourLabel(h, is24h, long = true), labelStyle.copy(color = ink, fontWeight = FontWeight.Bold)
+                )
+                text to (x(h.toFloat()) - text.size.width / 2f).coerceIn(left, size.width - text.size.width)
+            }
+            for (h in 0..24 step 6) {
+                val text = measurer.measure(hourLabel(h, is24h, long = false), labelStyle)
+                val tx = (x(h.toFloat()) - text.size.width / 2f).coerceIn(left, size.width - text.size.width)
+                val hidden = selected != null &&
+                    tx < selected.second + selected.first.size.width + gap &&
+                    tx + text.size.width + gap > selected.second
+                if (!hidden) drawText(text, topLeft = Offset(tx, labelY))
+            }
+            selected?.let { (text, tx) -> drawText(text, topLeft = Offset(tx, labelY)) }
+
+            // "Now" marker
+            val nowX = x(weather.nowHour)
+            drawLine(
+                muted, Offset(nowX, top), Offset(nowX, top + plotH),
+                strokeWidth = 1.dp.toPx(),
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx())),
+            )
+
+            fun linePath(values: List<Double?>): Path {
+                val path = Path()
+                var penDown = false
+                values.forEachIndexed { h, v ->
+                    if (v == null) {
+                        penDown = false
+                    } else {
+                        if (penDown) path.lineTo(x(h.toFloat()), y(v)) else path.moveTo(x(h.toFloat()), y(v))
+                        penDown = true
+                    }
+                }
+                return path
+            }
+
+            // Yesterday: dotted line behind the others, its dots half a step out of phase with tomorrow's.
+            drawDots(series[0], colors[0], phase = 0.5f, ::x, ::y)
+
+            // Today: solid line.
+            drawPath(
+                linePath(series[1]), colors[1],
+                style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+            )
+
+            // Tomorrow: dotted line in the foreground.
+            drawDots(series[2], colors[2], phase = 0f, ::x, ::y)
+
+            // Current temperature dot on today's line
+            weather.currentTemp?.let { t ->
+                val c = Offset(nowX, y(t.coerceIn(lo, hi)))
+                drawCircle(surface, 6.dp.toPx(), c)
+                drawCircle(colors[1], 4.dp.toPx(), c)
+            }
+
+            // Scrub crosshair
+            selectedHour?.let { h ->
+                val sx = x(h.toFloat())
+                drawLine(ink, Offset(sx, top), Offset(sx, top + plotH), strokeWidth = 1.dp.toPx())
+                series.forEachIndexed { i, s ->
+                    s.getOrNull(h)?.let { v ->
+                        drawCircle(surface, 6.dp.toPx(), Offset(sx, y(v)))
+                        drawCircle(colors[i], 4.dp.toPx(), Offset(sx, y(v)))
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val DotWidth = 2.5.dp
+private val DotSpacing = 5.dp
+
+/**
+ * Dotted line through hourly values. Dots are spaced per hourly segment rather than along the whole
+ * path, so two lines that run close together get the same dot count per segment and `phase` 0 vs 0.5
+ * keeps their dots interleaved instead of drifting in and out of alignment.
+ */
+private fun DrawScope.drawDots(
+    values: List<Double?>,
+    color: Color,
+    phase: Float,
+    x: (Float) -> Float,
+    y: (Double) -> Float,
+) {
+    val radius = DotWidth.toPx() / 2f
+    val spacing = DotSpacing.toPx()
+    for (h in 0 until values.size - 1) {
+        val v0 = values[h] ?: continue
+        val v1 = values[h + 1] ?: continue
+        val p0 = Offset(x(h.toFloat()), y(v0))
+        val p1 = Offset(x(h + 1f), y(v1))
+        val n = max(1, ((p1 - p0).getDistance() / spacing).roundToInt())
+        for (i in 0 until n) drawCircle(color, radius, lerp(p0, p1, (i + phase) / n))
+    }
+    // Close off the final point for the in-phase line.
+    if (phase == 0f) values.indexOfLast { it != null }.takeIf { it >= 0 }?.let { last ->
+        drawCircle(color, radius, Offset(x(last.toFloat()), y(values[last]!!)))
+    }
+}
+
+/** Legend key drawn in the same style as the day's mark: dotted for yesterday and tomorrow, solid for today. */
+@Composable
+private fun LegendSwatch(day: Int, color: Color) {
+    Canvas(Modifier.size(width = 16.dp, height = 10.dp)) {
+        val mid = size.height / 2f
+        when (day) {
+            1 -> drawLine(color, Offset(0f, mid), Offset(size.width, mid), 3.dp.toPx(), StrokeCap.Round)
+            else -> drawLine(
+                color, Offset(1.dp.toPx(), mid), Offset(size.width, mid), DotWidth.toPx(), StrokeCap.Round,
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(0f, DotSpacing.toPx())),
+            )
+        }
+    }
+}
+
+/** Returns (min, max, step) snapped to round numbers with roughly 3–5 gridlines. */
+internal fun yScale(min: Double, max: Double): Triple<Double, Double, Double> {
+    val raw = (max - min) / 3.0
+    val step = listOf(1.0, 2.0, 5.0, 10.0, 20.0, 50.0).firstOrNull { it >= raw } ?: 50.0
+    val lo = floor(min / step) * step
+    var hi = ceil(max / step) * step
+    if (hi <= lo) hi = lo + step
+    return Triple(lo, hi, step)
+}
+
+private fun hourLabel(hour: Int, is24h: Boolean, long: Boolean): String {
+    val h = hour % 24
+    if (is24h) return if (long) "%02d:00".format(hour) else "%02d".format(hour)
+    val h12 = if (h % 12 == 0) 12 else h % 12
+    val suffix = if (h < 12) "am" else "pm"
+    return if (long) "$h12 $suffix" else "$h12${suffix[0]}"
+}

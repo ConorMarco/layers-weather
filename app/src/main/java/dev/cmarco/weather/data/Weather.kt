@@ -1,0 +1,147 @@
+package dev.cmarco.weather.data
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.time.LocalDate
+import java.util.Locale
+
+data class Place(val name: String, val lat: Double, val lon: Double, val device: Boolean = false)
+
+data class DayWeather(
+    val date: LocalDate,
+    val high: Double?,
+    val low: Double?,
+    val feelsHigh: Double?,
+    val feelsLow: Double?,
+    val precip: Double?,
+    val precipProb: Int?,
+    val code: Int?,
+    /** Temperature for local hours 0..23; null where the API has no value. */
+    val hourly: List<Double?>,
+)
+
+data class Weather(
+    /** Always exactly three entries: yesterday, today, tomorrow (in the place's timezone). */
+    val days: List<DayWeather>,
+    val currentTemp: Double?,
+    val currentFeels: Double?,
+    val currentCode: Int?,
+    /** Local time of day at the place, in fractional hours. */
+    val nowHour: Float,
+    val fahrenheit: Boolean,
+)
+
+object WeatherApi {
+    fun forecastUrl(lat: Double, lon: Double, fahrenheit: Boolean): String {
+        val units = if (fahrenheit) "&temperature_unit=fahrenheit&precipitation_unit=inch" else ""
+        return "https://api.open-meteo.com/v1/forecast" +
+            "?latitude=${coord(lat)}&longitude=${coord(lon)}" +
+            "&daily=temperature_2m_max,temperature_2m_min,apparent_temperature_max," +
+            "apparent_temperature_min,precipitation_sum,precipitation_probability_max,weather_code" +
+            "&hourly=temperature_2m" +
+            "&current=temperature_2m,apparent_temperature,weather_code" +
+            "&past_days=1&forecast_days=2&timezone=auto" + units
+    }
+
+    fun fetch(place: Place, fahrenheit: Boolean): Weather =
+        parseForecast(httpGet(forecastUrl(place.lat, place.lon, fahrenheit)), fahrenheit)
+
+    fun parseForecast(json: String, fahrenheit: Boolean): Weather {
+        val root = JSONObject(json)
+        val daily = root.getJSONObject("daily")
+        val dates = daily.getJSONArray("time")
+        if (dates.length() < 3) throw IOException("Forecast is missing days")
+
+        val hourlyByDate = HashMap<String, Array<Double?>>()
+        val hourly = root.getJSONObject("hourly")
+        val times = hourly.getJSONArray("time")
+        val temps = hourly.getJSONArray("temperature_2m")
+        for (i in 0 until times.length()) {
+            val t = times.getString(i) // 2026-11-14T05:00
+            val hour = t.substring(11, 13).toInt()
+            hourlyByDate.getOrPut(t.substring(0, 10)) { arrayOfNulls(24) }[hour] = temps.dbl(i)
+        }
+
+        val days = (0 until 3).map { i ->
+            val date = dates.getString(i)
+            DayWeather(
+                date = LocalDate.parse(date),
+                high = daily.getJSONArray("temperature_2m_max").dbl(i),
+                low = daily.getJSONArray("temperature_2m_min").dbl(i),
+                feelsHigh = daily.getJSONArray("apparent_temperature_max").dbl(i),
+                feelsLow = daily.getJSONArray("apparent_temperature_min").dbl(i),
+                precip = daily.getJSONArray("precipitation_sum").dbl(i),
+                precipProb = daily.getJSONArray("precipitation_probability_max").dbl(i)?.toInt(),
+                code = daily.getJSONArray("weather_code").dbl(i)?.toInt(),
+                hourly = hourlyByDate[date]?.toList() ?: List(24) { null },
+            )
+        }
+
+        val current = root.getJSONObject("current")
+        val now = current.getString("time")
+        return Weather(
+            days = days,
+            currentTemp = current.dbl("temperature_2m"),
+            currentFeels = current.dbl("apparent_temperature"),
+            currentCode = current.dbl("weather_code")?.toInt(),
+            nowHour = now.substring(11, 13).toInt() + now.substring(14, 16).toInt() / 60f,
+            fahrenheit = fahrenheit,
+        )
+    }
+
+    fun search(query: String): List<Place> {
+        val q = URLEncoder.encode(query.trim(), "UTF-8")
+        val lang = Locale.getDefault().language
+        val root = JSONObject(
+            httpGet("https://geocoding-api.open-meteo.com/v1/search?name=$q&count=8&language=$lang")
+        )
+        val results = root.optJSONArray("results") ?: return emptyList()
+        return (0 until results.length()).map { i ->
+            val r = results.getJSONObject(i)
+            val label = listOf(r.optString("name"), r.optString("admin1"), r.optString("country_code"))
+                .filter { it.isNotBlank() }
+                .distinct()
+                .joinToString(", ")
+            Place(label, r.getDouble("latitude"), r.getDouble("longitude"))
+        }
+    }
+
+    private fun coord(v: Double) = String.format(Locale.US, "%.4f", v)
+
+    private fun JSONArray.dbl(i: Int): Double? = if (isNull(i)) null else getDouble(i)
+    private fun JSONObject.dbl(key: String): Double? = if (isNull(key)) null else getDouble(key)
+
+    private fun httpGet(url: String): String {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.connectTimeout = 10_000
+        conn.readTimeout = 15_000
+        try {
+            if (conn.responseCode !in 200..299) throw IOException("Server returned ${conn.responseCode}")
+            return conn.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
+    }
+}
+
+/** WMO weather interpretation code -> (emoji, short description). */
+fun describeWeather(code: Int?): Pair<String, String> = when (code) {
+    0 -> "☀️" to "Clear"
+    1 -> "🌤️" to "Mostly clear"
+    2 -> "⛅" to "Partly cloudy"
+    3 -> "☁️" to "Overcast"
+    45, 48 -> "🌫️" to "Fog"
+    51, 53, 55 -> "🌦️" to "Drizzle"
+    56, 57 -> "🌧️" to "Freezing drizzle"
+    61, 63, 65 -> "🌧️" to "Rain"
+    66, 67 -> "🌧️" to "Freezing rain"
+    71, 73, 75, 77 -> "🌨️" to "Snow"
+    80, 81, 82 -> "🌦️" to "Showers"
+    85, 86 -> "🌨️" to "Snow showers"
+    95, 96, 99 -> "⛈️" to "Thunderstorm"
+    else -> "🌡️" to "—"
+}
