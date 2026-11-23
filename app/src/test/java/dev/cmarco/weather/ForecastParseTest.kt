@@ -25,8 +25,32 @@ class ForecastParseTest {
         assertTrue(w.days.all { d -> d.hourly.size == 24 && d.hourly.all { it != null } })
         assertEquals(3.5, w.days[0].hourly[0]!!, 0.0)
 
+        assertEquals(1, w.todayIndex)
         assertEquals(9.1, w.currentTemp!!, 0.0)
         assertEquals(4.5, w.currentFeels!!, 0.0)
         assertEquals(13.0f, w.nowHour, 0.0f)
+    }
+
+    @Test
+    fun parsesWeekEitherSideAndFindsToday() {
+        // forecast-week.json: real response captured 2026-11-21 10:15 (New York) with 8 days each side.
+        val w = WeatherApi.parseForecast(javaClass.getResource("/forecast-week.json")!!.readText(), fahrenheit = false)
+
+        assertEquals(17, w.days.size)
+        assertEquals(8, w.todayIndex)
+        assertEquals(LocalDate.parse("2026-11-13"), w.days.first().date)
+        assertEquals(LocalDate.parse("2026-11-21"), w.days[w.todayIndex].date)
+        assertEquals(LocalDate.parse("2026-11-29"), w.days.last().date)
+        assertEquals(18.1, w.days[w.todayIndex].high!!, 0.0)
+        assertEquals(71, w.days[0].precipProb)
+        assertEquals(10.6, w.days[w.todayIndex].hourly[0]!!, 0.0)
+        assertEquals(10.25f, w.nowHour, 0.0f)
+    }
+
+    @Test(expected = java.io.IOException::class)
+    fun rejectsForecastWithoutTomorrow() {
+        val json = org.json.JSONObject(javaClass.getResource("/forecast.json")!!.readText())
+        json.getJSONObject("current").put("time", "2026-11-16T09:00") // last day in the file
+        WeatherApi.parseForecast(json.toString(), fahrenheit = false)
     }
 }

@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -47,18 +46,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.cmarco.weather.UiState
-import dev.cmarco.weather.data.DayWeather
 import dev.cmarco.weather.data.Place
-import dev.cmarco.weather.data.Weather
-import dev.cmarco.weather.data.describeWeather
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -72,12 +65,6 @@ fun dayColors(): List<Color> =
     else listOf(Color(0xFFEDA100), Color(0xFF008300), Color(0xFF2A78D6))
 
 fun formatTemp(v: Double?): String = if (v == null) "–" else "${v.roundToInt()}°"
-
-private fun formatPrecip(v: Double?, fahrenheit: Boolean): String = when {
-    v == null -> "–"
-    fahrenheit -> String.format(Locale.getDefault(), "%.2f in", v)
-    else -> String.format(Locale.getDefault(), "%.1f mm", v)
-}
 
 @Composable
 fun WeatherScreen(
@@ -124,7 +111,7 @@ fun WeatherScreen(
                     }
                 }
             } else {
-                DayCards(weather)
+                DayCarousel(weather)
                 Panel(Modifier.fillMaxWidth().height(200.dp)) {
                     TempChart(weather, Modifier.fillMaxSize().padding(start = 4.dp, end = 10.dp, top = 10.dp, bottom = 6.dp))
                 }
@@ -183,125 +170,6 @@ private fun TopBar(state: UiState, onRefresh: () -> Unit, onToggleUnits: () -> U
                 IconButton(onClick = onRefresh) { Icon(Icons.Default.Refresh, contentDescription = "Refresh") }
             }
         }
-    }
-}
-
-@Composable
-private fun DayCards(weather: Weather) {
-    val colors = dayColors()
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        weather.days.forEachIndexed { i, day ->
-            DayCard(
-                name = DayNames[i],
-                color = colors[i],
-                day = day,
-                weather = weather,
-                isToday = i == 1,
-                modifier = Modifier.weight(if (i == 1) 1.4f else 1f),
-            )
-        }
-    }
-}
-
-@Composable
-private fun DayCard(
-    name: String,
-    color: Color,
-    day: DayWeather,
-    weather: Weather,
-    isToday: Boolean,
-    modifier: Modifier,
-) {
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    val valueStyle = if (isToday) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium
-    val (emoji, description) = describeWeather(if (isToday) weather.currentCode ?: day.code else day.code)
-
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(16.dp),
-        color = if (isToday) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainer,
-    ) {
-        Column(
-            Modifier.padding(horizontal = if (isToday) 14.dp else 10.dp, vertical = if (isToday) 16.dp else 10.dp),
-            verticalArrangement = Arrangement.spacedBy(if (isToday) 8.dp else 6.dp),
-        ) {
-            Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(10.dp).background(color, CircleShape))
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        name,
-                        style = if (isToday) MaterialTheme.typography.titleMedium else MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                    )
-                }
-                Text(
-                    day.date.format(DateTimeFormatter.ofPattern("EEE d MMM")),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = muted,
-                    maxLines = 1,
-                )
-            }
-
-            if (isToday) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(formatTemp(weather.currentTemp), fontSize = 44.sp, fontWeight = FontWeight.Light)
-                    Spacer(Modifier.width(8.dp))
-                    Text(emoji, fontSize = 28.sp)
-                }
-                Text(description, style = MaterialTheme.typography.labelMedium, color = muted, maxLines = 1)
-            } else {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(emoji, fontSize = 20.sp)
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        description,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = muted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-
-            Row {
-                Stat("High", formatTemp(day.high), valueStyle, Modifier.weight(1f))
-                Stat("Low", formatTemp(day.low), valueStyle, Modifier.weight(1f))
-            }
-            Stat(
-                label = if (day.precipProb != null) "Precip · ${day.precipProb}%" else "Precip",
-                value = formatPrecip(day.precip, weather.fahrenheit),
-                valueStyle = valueStyle,
-            )
-            if (isToday) {
-                Stat("Feels like · now", formatTemp(weather.currentFeels), valueStyle)
-            } else {
-                Stat("Feels like", "${formatTemp(day.feelsHigh)} / ${formatTemp(day.feelsLow)}", valueStyle)
-            }
-        }
-    }
-}
-
-@Composable
-private fun Stat(
-    label: String,
-    value: String,
-    valueStyle: androidx.compose.ui.text.TextStyle,
-    modifier: Modifier = Modifier,
-) {
-    Column(modifier) {
-        Text(
-            label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(value, style = valueStyle, maxLines = 1, softWrap = false)
     }
 }
 

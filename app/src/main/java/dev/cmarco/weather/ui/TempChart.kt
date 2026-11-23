@@ -61,10 +61,11 @@ fun TempChart(weather: Weather, modifier: Modifier = Modifier) {
     val measurer = rememberTextMeasurer()
     val is24h = DateFormat.is24HourFormat(LocalContext.current)
 
-    // Each series runs 0..24: the point at 24:00 is the next day's midnight reading.
+    // Yesterday, today, tomorrow. Each series runs 0..24: the point at 24:00 is the next day's midnight reading.
     val series = remember(weather) {
-        weather.days.mapIndexed { i, day ->
-            day.hourly + listOf(weather.days.getOrNull(i + 1)?.hourly?.firstOrNull())
+        (-1..1).map { offset ->
+            val i = weather.todayIndex + offset
+            weather.days[i].hourly + listOf(weather.days.getOrNull(i + 1)?.hourly?.firstOrNull())
         }
     }
     val values = series.flatten().filterNotNull()

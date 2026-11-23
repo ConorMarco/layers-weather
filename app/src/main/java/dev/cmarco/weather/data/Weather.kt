@@ -25,8 +25,10 @@ data class DayWeather(
 )
 
 data class Weather(
-    /** Always exactly three entries: yesterday, today, tomorrow (in the place's timezone). */
+    /** Consecutive days in the place's timezone, oldest first. */
     val days: List<DayWeather>,
+    /** Index of today in [days]; there is always at least one day either side of it. */
+    val todayIndex: Int,
     val currentTemp: Double?,
     val currentFeels: Double?,
     val currentCode: Int?,
@@ -36,6 +38,13 @@ data class Weather(
 )
 
 object WeatherApi {
+    /**
+     * Days fetched either side of today. The day cards scroll a week each way; two extra days each
+     * end fill the side and slanted back cards when the centre is at the limit (and give the chart
+     * tomorrow's midnight end).
+     */
+    const val DAYS_EACH_SIDE = 9
+
     fun forecastUrl(lat: Double, lon: Double, fahrenheit: Boolean): String {
         val units = if (fahrenheit) "&temperature_unit=fahrenheit&precipitation_unit=inch" else ""
         return "https://api.open-meteo.com/v1/forecast" +
@@ -44,7 +53,7 @@ object WeatherApi {
             "apparent_temperature_min,precipitation_sum,precipitation_probability_max,weather_code" +
             "&hourly=temperature_2m" +
             "&current=temperature_2m,apparent_temperature,weather_code" +
-            "&past_days=1&forecast_days=2&timezone=auto" + units
+            "&past_days=$DAYS_EACH_SIDE&forecast_days=${DAYS_EACH_SIDE + 1}&timezone=auto" + units
     }
 
     fun fetch(place: Place, fahrenheit: Boolean): Weather =
@@ -54,7 +63,12 @@ object WeatherApi {
         val root = JSONObject(json)
         val daily = root.getJSONObject("daily")
         val dates = daily.getJSONArray("time")
-        if (dates.length() < 3) throw IOException("Forecast is missing days")
+        val current = root.getJSONObject("current")
+        val now = current.getString("time") // 2026-11-15T13:00, local to the place
+        val todayIndex = (0 until dates.length()).firstOrNull { dates.getString(it) == now.substring(0, 10) }
+        if (todayIndex == null || todayIndex < 1 || todayIndex > dates.length() - 2) {
+            throw IOException("Forecast doesn't cover yesterday through tomorrow")
+        }
 
         val hourlyByDate = HashMap<String, Array<Double?>>()
         val hourly = root.getJSONObject("hourly")
@@ -66,7 +80,7 @@ object WeatherApi {
             hourlyByDate.getOrPut(t.substring(0, 10)) { arrayOfNulls(24) }[hour] = temps.dbl(i)
         }
 
-        val days = (0 until 3).map { i ->
+        val days = (0 until dates.length()).map { i ->
             val date = dates.getString(i)
             DayWeather(
                 date = LocalDate.parse(date),
@@ -81,10 +95,9 @@ object WeatherApi {
             )
         }
 
-        val current = root.getJSONObject("current")
-        val now = current.getString("time")
         return Weather(
             days = days,
+            todayIndex = todayIndex,
             currentTemp = current.dbl("temperature_2m"),
             currentFeels = current.dbl("apparent_temperature"),
             currentCode = current.dbl("weather_code")?.toInt(),
