@@ -14,7 +14,21 @@ import androidx.compose.ui.unit.Density
 import kotlinx.coroutines.Job
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,6 +53,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.Layout
@@ -58,6 +73,8 @@ import java.time.format.TextStyle as DateTextStyle
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.ln
@@ -67,8 +84,11 @@ import kotlin.math.roundToInt
 import kotlin.math.sign
 import kotlin.math.sqrt
 
-/** How far the centred card can move from today, in days. */
-private const val MaxOffset = 7
+/**
+ * How far the centred card can move from today, in days. Kept under a week so the centred card is
+ * never the same weekday as today; slots beyond it show end cards instead of weather.
+ */
+private const val MaxOffset = 6
 
 /** The centred card is this much wider than its neighbours. */
 private const val CenterWeight = 1.4f
@@ -149,8 +169,8 @@ private fun frictionFor(speed: Float, travel: Float): Float? {
 
 /**
  * Day cards: one centred and larger, a smaller neighbour each side, and a slanted card tucked
- * behind each neighbour. Swipe (with momentum) or tap a card to move up to a week either way
- * from today. The position is a continuous day index, so cards slide, grow and turn smoothly
+ * behind each neighbour. Swipe (with momentum) or tap a card to move up to [MaxOffset] days either
+ * way from today; past that, striped end cards mark the limit. The position is a continuous day index, so cards slide, grow and turn smoothly
  * between slots, and a drag follows the finger exactly.
  */
 @Composable
@@ -158,9 +178,11 @@ fun DayCarousel(weather: Weather, modifier: Modifier = Modifier) {
     val colors = dayColors()
     val days = weather.days
     val today = weather.todayIndex
-    // The centre needs a neighbour each side, and stays within a week of today.
-    val minCenter = max(1, today - MaxOffset).toFloat()
-    val maxCenter = minOf(days.size - 2, today + MaxOffset).toFloat()
+    // Days that get a weather card; everything outside is an end card. The centre stays within them.
+    val firstDay = max(0, today - MaxOffset)
+    val lastDay = minOf(days.size - 1, today + MaxOffset)
+    val minCenter = firstDay.toFloat()
+    val maxCenter = lastDay.toFloat()
 
     val scope = rememberCoroutineScope()
     // Reset to today when the data now starts on a different date (new day, or a place in another timezone).
@@ -222,11 +244,15 @@ fun DayCarousel(weather: Weather, modifier: Modifier = Modifier) {
 
     // Tallest height seen so far: keeps the chart and radar below from jumping as cards of
     // different heights (today has the big current temperature) move into the centre.
-    val heightFloor = remember(weather) { intArrayOf(0) }
+    // [0]: whole row, [1]: a side card (end cards match it).
+    val heightFloor = remember(weather) { intArrayOf(0, 0) }
 
     val centered = pos.roundToInt()
     // Cards less than three slots from the centre are on screen (or fading in/out at the back).
-    val visible = (floor(pos).toInt() - 2..ceil(pos).toInt() + 2).filter { it in days.indices && abs(it - pos) < 3f }
+    // Only one end card each side: nothing is drawn beyond it.
+    val visible = (floor(pos).toInt() - 2..ceil(pos).toInt() + 2)
+        .filter { abs(it - pos) < 3f && it in firstDay - 1..lastDay + 1 }
+    fun isEnd(i: Int) = i < firstDay || i > lastDay
 
     Layout(
         modifier = modifier
@@ -273,7 +299,10 @@ fun DayCarousel(weather: Weather, modifier: Modifier = Modifier) {
             visible.forEach { i ->
                 key(i) {
                     val offset = i - today
-                    DayCard(
+                    if (isEnd(i)) {
+                        // Tinted with yesterday's / tomorrow's colour: the direction you've run out of.
+                        EndCard(past = i < firstDay, color = if (i < firstDay) colors[0] else colors[2])
+                    } else DayCard(
                         name = dayName(offset, days[i]),
                         dateText = days[i].date.format(
                             DateTimeFormatter.ofPattern(if (offset in -1..1) "EEE d MMM" else "d MMM")
@@ -284,6 +313,8 @@ fun DayCarousel(weather: Weather, modifier: Modifier = Modifier) {
                         weather = weather,
                         isToday = offset == 0,
                         emphasized = i == centered,
+                        // 1 in the centre slot, 0 at a side slot: the background fades between them.
+                        highlight = (1f - abs(i - pos)).coerceIn(0f, 1f),
                         onClick = if (i != centered) ({ settle(i.toFloat()) }) else null,
                     )
                 }
@@ -307,9 +338,22 @@ fun DayCarousel(weather: Weather, modifier: Modifier = Modifier) {
         }
         fun cardWidth(r: Float) = unit * (1f + (CenterWeight - 1f) * max(0f, 1f - abs(r)))
 
-        val placeables = measurables.mapIndexed { n, m ->
-            val r = visible[n] - pos
-            m.measure(Constraints.fixedWidth(cardWidth(r).roundToInt().coerceAtLeast(0))) to r
+        // Cards are laid out at a fixed width (centre or side) and scaled to the width they
+        // currently occupy, so their text doesn't re-wrap as they slide between slots.
+        fun widthFor(n: Int) = (if (visible[n] == centered) unit * CenterWeight else unit).roundToInt().coerceAtLeast(0)
+        // Weather cards size to their content; end cards then take a side card's height.
+        val dayPlaceables = measurables.indices.filterNot { isEnd(visible[it]) }
+            .associateWith { measurables[it].measure(Constraints.fixedWidth(widthFor(it))) }
+        val sideHeight = max(
+            dayPlaceables.filterKeys { visible[it] != centered }.values.maxOfOrNull { it.height } ?: 0,
+            heightFloor[1],
+        )
+        heightFloor[1] = sideHeight
+        val placeables = measurables.indices.map { n ->
+            val p = dayPlaceables[n] ?: measurables[n].measure(
+                Constraints.fixed(widthFor(n), sideHeight.takeIf { it > 0 } ?: heightFloor[0])
+            )
+            p to (visible[n] - pos)
         }
         val height = max(placeables.maxOfOrNull { it.first.height } ?: 0, heightFloor[0])
         heightFloor[0] = height
@@ -317,8 +361,11 @@ fun DayCarousel(weather: Weather, modifier: Modifier = Modifier) {
             placeables.forEach { (p, r) ->
                 // 0 for the centre and side slots, rising to 1 at the back slots.
                 val turn = (abs(r) - 1f).coerceIn(0f, 1f)
+                val fit = if (p.width > 0) cardWidth(r) / p.width else 1f
+                // Scaling pivots on the hinge edge, so shift the card to keep its middle on centerX.
+                val pivot = if (r < 0) p.width.toFloat() else 0f
                 p.placeWithLayer(
-                    x = (centerX(r) - p.width / 2f).roundToInt(),
+                    x = (centerX(r) - pivot - (p.width / 2f - pivot) * fit).roundToInt(),
                     y = (height - p.height) / 2,
                     zIndex = -abs(r),
                 ) {
@@ -326,7 +373,7 @@ fun DayCarousel(weather: Weather, modifier: Modifier = Modifier) {
                     // part swings away from the viewer and tapers in perspective.
                     transformOrigin = TransformOrigin(if (r < 0) 1f else 0f, 0.5f)
                     rotationY = BackRotation * turn * (if (r < 0) -1f else 1f)
-                    scaleX = lerp(1f, BackScale, turn)
+                    scaleX = fit * lerp(1f, BackScale, turn)
                     scaleY = scaleX
                     alpha = (3f - abs(r)).coerceIn(0f, 1f) * lerp(1f, BackAlpha, turn)
                 }
@@ -338,6 +385,87 @@ fun DayCarousel(weather: Weather, modifier: Modifier = Modifier) {
 /** Width of a side card for a carousel this wide; the centre card is [CenterWeight] times wider. */
 private fun Density.layoutUnit(width: Float): Float =
     (width - 2 * PeekWidth.toPx() - 2 * CardGap.toPx()) / (2 + CenterWeight)
+
+/**
+ * Marks the end of the range: a card tinted with [color] (yesterday's for the past end, tomorrow's
+ * for the future end), with diagonal stripes and a clock turning back (past) or forward (future).
+ */
+@Composable
+private fun EndCard(past: Boolean, color: Color) {
+    val surface = MaterialTheme.colorScheme.surfaceContainer
+    val dark = isSystemInDarkTheme()
+    val background = color.copy(alpha = if (dark) 0.16f else 0.18f).compositeOver(surface)
+    val stripe = color.copy(alpha = if (dark) 0.13f else 0.16f)
+    val icon = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = background,
+        modifier = Modifier.semantics { contentDescription = if (past) "No earlier days" else "No later days" },
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .drawBehind {
+                    // Diagonal stripes, leaning back for the past and forward for the future.
+                    val spacing = 12.dp.toPx()
+                    val lean = if (past) -size.height else size.height
+                    var x = -size.height
+                    while (x < size.width + size.height) {
+                        drawLine(stripe, Offset(x, size.height), Offset(x + lean, 0f), 5.dp.toPx())
+                        x += spacing
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            ClockArrowIcon(past, icon, background, Modifier.size(40.dp))
+        }
+    }
+}
+
+/**
+ * A clock face with an arrow running round it (anticlockwise for the past, clockwise for the
+ * future), struck through to say time doesn't go further this way. [gap] is the colour behind the
+ * icon, used to cut a clean gap either side of the strike.
+ */
+@Composable
+private fun ClockArrowIcon(past: Boolean, color: Color, gap: Color, modifier: Modifier) {
+    Canvas(modifier.clearAndSetSemantics { }) {
+        val u = size.minDimension / 24f // drawn on a 24-unit grid
+        scale(scaleX = if (past) 1f else -1f, scaleY = 1f) {
+            val c = Offset(13f * u, 12f * u)
+            val r = 8f * u
+            val line = 2f * u
+            // Rim, open on the left, ending where the arrowhead sits.
+            drawArc(
+                color, startAngle = 200f, sweepAngle = 300f, useCenter = false,
+                topLeft = c - Offset(r, r), size = Size(2 * r, 2 * r),
+                style = Stroke(line, cap = StrokeCap.Round),
+            )
+            // Arrowhead at 200°, pointing anticlockwise along the rim.
+            val a = Math.toRadians(200.0)
+            val radial = Offset(cos(a).toFloat(), sin(a).toFloat())
+            val tangent = Offset(radial.y, -radial.x)
+            val tip = c + radial * r
+            drawPath(
+                Path().apply {
+                    moveTo((tip + tangent * 3.5f * u).x, (tip + tangent * 3.5f * u).y)
+                    lineTo((tip + radial * 3f * u).x, (tip + radial * 3f * u).y)
+                    lineTo((tip - radial * 3f * u).x, (tip - radial * 3f * u).y)
+                    close()
+                },
+                color,
+            )
+            // Hands.
+            drawLine(color, c, c + Offset(0f, -4.5f * u), line, StrokeCap.Round)
+            drawLine(color, c, c + Offset(3.2f * u, 2.2f * u), line, StrokeCap.Round)
+        }
+        // Strike-through, top-left to bottom-right, with a background-coloured margin so it reads as cut.
+        val from = Offset(3f * u, 3f * u)
+        val to = Offset(21f * u, 21f * u)
+        drawLine(gap, from, to, 5f * u, StrokeCap.Round)
+        drawLine(color, from, to, 2f * u, StrokeCap.Round)
+    }
+}
 
 private fun dayName(offset: Int, day: DayWeather): String = when (offset) {
     -1 -> "Yesterday"
@@ -361,6 +489,7 @@ private fun DayCard(
     weather: Weather,
     isToday: Boolean,
     emphasized: Boolean,
+    highlight: Float,
     onClick: (() -> Unit)?,
 ) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
@@ -370,7 +499,7 @@ private fun DayCard(
     Surface(
         modifier = if (onClick != null) Modifier.clickable(onClickLabel = "Show $name", onClick = onClick) else Modifier,
         shape = RoundedCornerShape(16.dp),
-        color = if (emphasized) MaterialTheme.colorScheme.surfaceContainerHighest else MaterialTheme.colorScheme.surfaceContainer,
+        color = lerp(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.colorScheme.surfaceContainerHighest, highlight),
     ) {
         Column(
             Modifier.padding(horizontal = if (emphasized) 14.dp else 10.dp, vertical = if (emphasized) 16.dp else 10.dp),

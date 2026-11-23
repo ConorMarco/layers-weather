@@ -39,11 +39,10 @@ data class Weather(
 
 object WeatherApi {
     /**
-     * Days fetched either side of today. The day cards scroll a week each way; two extra days each
-     * end fill the side and slanted back cards when the centre is at the limit (and give the chart
-     * tomorrow's midnight end).
+     * Days fetched either side of today: the day cards scroll 6 days each way (beyond that they
+     * show end cards, not weather). Also gives the chart tomorrow's midnight end.
      */
-    const val DAYS_EACH_SIDE = 9
+    const val DAYS_EACH_SIDE = 6
 
     fun forecastUrl(lat: Double, lon: Double, fahrenheit: Boolean): String {
         val units = if (fahrenheit) "&temperature_unit=fahrenheit&precipitation_unit=inch" else ""
