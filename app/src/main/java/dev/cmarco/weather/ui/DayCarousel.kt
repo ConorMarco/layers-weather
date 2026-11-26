@@ -64,6 +64,11 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
@@ -177,8 +182,22 @@ private fun frictionFor(speed: Float, travel: Float): Float? {
  * way from today; past that, striped end cards mark the limit. The position is a continuous day index, so cards slide, grow and turn smoothly
  * between slots, and a drag follows the finger exactly.
  */
+/** Lets the screen see whether the cards are scrolled away from today, and bring them back. */
+@Stable
+class DayCarouselState {
+    /** True while the centre card isn't today. */
+    var awayFromToday by mutableStateOf(false)
+        internal set
+    internal var goToday: () -> Unit = {}
+
+    fun scrollToToday() = goToday()
+}
+
 @Composable
-fun DayCarousel(weather: Weather, modifier: Modifier = Modifier) {
+fun rememberDayCarouselState() = remember { DayCarouselState() }
+
+@Composable
+fun DayCarousel(weather: Weather, state: DayCarouselState, modifier: Modifier = Modifier) {
     val colors = dayColors()
     val days = weather.days
     val today = weather.todayIndex
@@ -203,6 +222,11 @@ fun DayCarousel(weather: Weather, modifier: Modifier = Modifier) {
                 animationSpec = spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMedium),
             ) { value, _ -> pos = value }
         }
+    }
+
+    SideEffect { state.goToday = { settle(today.toFloat()) } }
+    LaunchedEffect(days.first().date, today) {
+        snapshotFlow { pos.roundToInt() != today }.collect { state.awayFromToday = it }
     }
 
     /**

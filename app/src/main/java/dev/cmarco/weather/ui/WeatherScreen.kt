@@ -15,6 +15,10 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import dev.cmarco.weather.samePlace
 import kotlinx.coroutines.flow.drop
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -145,6 +149,7 @@ private fun MainContent(
                 .padding(bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            val carousel = rememberDayCarouselState()
             TopBar(state, onRefresh, onToggleUnits, onShowPicker = { onShowPicker(true) })
 
             if (state.error != null) {
@@ -171,13 +176,31 @@ private fun MainContent(
                     }
                 }
             } else {
-                // Tuck the cards up into the top bar: the centre card rises into the empty middle of the bar,
-                // below its text.
-                DayCarousel(weather, Modifier.layout { measurable, constraints ->
-                    val pull = 18.dp.roundToPx()
-                    val p = measurable.measure(constraints)
-                    layout(p.width, p.height - pull) { p.place(0, -pull) }
-                })
+                Box(
+                    Modifier.layout { measurable, constraints ->
+                        // Tuck the cards up into the top bar: the centre card rises into the empty
+                        // middle of the bar, below its text.
+                        val pull = 18.dp.roundToPx()
+                        val p = measurable.measure(constraints)
+                        layout(p.width, p.height - pull) { p.place(0, -pull) }
+                    },
+                ) {
+                    DayCarousel(weather, carousel)
+                    // Under the right-hand card, where the taller centre card leaves space: appears once
+                    // the cards are scrolled away from today, and brings them back.
+                    androidx.compose.animation.AnimatedVisibility(
+                        carousel.awayFromToday,
+                        enter = fadeIn(),
+                        exit = fadeOut(),
+                        modifier = Modifier.align(Alignment.BottomEnd),
+                    ) {
+                        FilledTonalButton(
+                            onClick = carousel::scrollToToday,
+                            contentPadding = PaddingValues(horizontal = 12.dp),
+                            modifier = Modifier.height(32.dp),
+                        ) { Text("Today") }
+                    }
+                }
                 Panel(Modifier.fillMaxWidth().height(170.dp)) {
                     TempChart(weather, Modifier.fillMaxSize().padding(start = 4.dp, end = 10.dp, top = 10.dp, bottom = 6.dp))
                 }
