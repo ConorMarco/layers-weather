@@ -69,6 +69,7 @@ class MainActivity : ComponentActivity() {
                     onSearch = vm::search,
                     onPickPlace = vm::setPlace,
                     onUseDeviceLocation = locate,
+                    onToggleStar = vm::toggleStar,
                 )
             }
         }

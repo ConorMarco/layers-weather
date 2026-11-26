@@ -8,6 +8,7 @@ import dev.cmarco.weather.data.DeviceLocation
 import dev.cmarco.weather.data.Place
 import dev.cmarco.weather.data.Weather
 import dev.cmarco.weather.data.WeatherApi
+import dev.cmarco.weather.data.relabel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,6 +16,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.Locale
 
 data class UiState(
@@ -26,7 +29,16 @@ data class UiState(
     val showPlacePicker: Boolean = false,
     val searching: Boolean = false,
     val searchResults: List<Place>? = null,
-)
+    /** Places the user has starred, in the order they were added. */
+    val starred: List<Place> = emptyList(),
+    /** Where the device last said it was, even while another place is on screen. */
+    val devicePlace: Place? = null,
+) {
+    fun isStarred(place: Place) = starred.any { it.samePlace(place) }
+}
+
+/** Two places are the same if they are within about a kilometre of each other. */
+fun Place.samePlace(other: Place) = Math.abs(lat - other.lat) < 0.01 && Math.abs(lon - other.lon) < 0.01
 
 class WeatherViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("weather", Context.MODE_PRIVATE)
@@ -36,6 +48,8 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
             fahrenheit = prefs.getBoolean(
                 "fahrenheit", Locale.getDefault().country in setOf("US", "BS", "BZ", "KY", "PW", "LR")
             ),
+            starred = loadStarred(),
+            devicePlace = loadDevicePlace(),
         )
     )
     val state = _state.asStateFlow()
@@ -71,14 +85,14 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
     fun useDeviceLocation() {
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
-            _state.update { it.copy(loading = true, error = null, showPlacePicker = false) }
+            _state.update { it.copy(loading = true, error = null) }
             val loc = DeviceLocation.current(getApplication())
             if (loc == null) {
                 _state.update {
                     it.copy(
                         loading = false,
                         error = "Couldn't get your location.",
-                        showPlacePicker = it.place == null,
+                        showPlacePicker = it.showPlacePicker || it.place == null,
                     )
                 }
                 if (_state.value.place != null) refresh()
@@ -98,6 +112,14 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
             .putFloat("lon", place.lon.toFloat())
             .putBoolean("device", place.device)
             .apply()
+        if (place.device) {
+            prefs.edit()
+                .putString("device_name", place.name)
+                .putFloat("device_lat", place.lat.toFloat())
+                .putFloat("device_lon", place.lon.toFloat())
+                .apply()
+            _state.update { it.copy(devicePlace = place) }
+        }
         // Keep the old forecast on screen only if it is for (roughly) the same spot.
         _state.update {
             val moved = it.place == null ||
@@ -105,7 +127,9 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 place = place,
                 weather = if (moved) null else it.weather,
-                showPlacePicker = false,
+                // The places panel stays open so you can keep flicking between places, except after
+                // the very first pick (it opened only because there was no place yet).
+                showPlacePicker = it.showPlacePicker && it.place != null,
                 searchResults = null,
             )
         }
@@ -136,10 +160,38 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Stars [place], or unstars it if it already is. */
+    fun toggleStar(place: Place) {
+        val current = _state.value.starred
+        val next = if (current.any { it.samePlace(place) }) current.filterNot { it.samePlace(place) }
+        else sortedByName(current + place.copy(device = false))
+        val json = JSONArray()
+        next.forEach { json.put(JSONObject().put("name", it.name).put("lat", it.lat).put("lon", it.lon)) }
+        prefs.edit().putString("starred", json.toString()).apply()
+        _state.update { it.copy(starred = next) }
+    }
+
+    private fun sortedByName(places: List<Place>) = places.sortedBy { it.name.lowercase(Locale.getDefault()) }
+
+    private fun loadDevicePlace(): Place? {
+        val name = prefs.getString("device_name", null) ?: return loadPlace()?.takeIf { it.device }
+        return Place(relabel(name), prefs.getFloat("device_lat", 0f).toDouble(), prefs.getFloat("device_lon", 0f).toDouble(), true)
+    }
+
+    private fun loadStarred(): List<Place> = try {
+        val json = JSONArray(prefs.getString("starred", null) ?: "[]")
+        sortedByName((0 until json.length()).map {
+            val o = json.getJSONObject(it)
+            Place(relabel(o.getString("name")), o.getDouble("lat"), o.getDouble("lon"))
+        })
+    } catch (e: org.json.JSONException) {
+        emptyList()
+    }
+
     private fun loadPlace(): Place? {
         val name = prefs.getString("name", null) ?: return null
         return Place(
-            name,
+            relabel(name),
             prefs.getFloat("lat", 0f).toDouble(),
             prefs.getFloat("lon", 0f).toDouble(),
             prefs.getBoolean("device", false),

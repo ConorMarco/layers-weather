@@ -53,7 +53,8 @@ object DeviceLocation {
     @Suppress("DEPRECATION")
     fun placeName(context: Context, lat: Double, lon: Double): String? = runCatching {
         if (!Geocoder.isPresent()) return null
-        val a = Geocoder(context, Locale.getDefault()).getFromLocation(lat, lon, 1)?.firstOrNull()
-        a?.locality ?: a?.subAdminArea ?: a?.adminArea
+        val a = Geocoder(context, Locale.getDefault()).getFromLocation(lat, lon, 1)?.firstOrNull() ?: return null
+        val city = a.locality ?: a.subAdminArea ?: a.adminArea ?: return null
+        placeLabel(city, a.adminArea?.takeIf { it != city }, a.countryCode)
     }.getOrNull()
 }

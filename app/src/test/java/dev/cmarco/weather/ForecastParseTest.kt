@@ -54,3 +54,28 @@ class ForecastParseTest {
         WeatherApi.parseForecast(json.toString(), fahrenheit = false)
     }
 }
+
+class PlaceNamesTest {
+    @Test
+    fun usPlacesUseStateCode() {
+        assertEquals("Boulder, CO", dev.cmarco.weather.data.placeLabel("Boulder", "Colorado", "US"))
+        assertEquals("Washington, DC", dev.cmarco.weather.data.placeLabel("Washington", "District of Columbia", "us"))
+        assertEquals("Denver", dev.cmarco.weather.data.placeLabel("Denver", null, "US"))
+    }
+
+    @Test
+    fun internationalPlacesUseCountry() {
+        java.util.Locale.setDefault(java.util.Locale.US)
+        assertEquals("Paris, France", dev.cmarco.weather.data.placeLabel("Paris", "Île-de-France", "FR"))
+        assertEquals("Chicago, Mexico", dev.cmarco.weather.data.placeLabel("Chicago", "Jalisco", "MX"))
+    }
+
+    @Test
+    fun relabelsOldNames() {
+        java.util.Locale.setDefault(java.util.Locale.US)
+        assertEquals("Atlanta, GA", dev.cmarco.weather.data.relabel("Atlanta, Georgia, US"))
+        assertEquals("Chicago, Mexico", dev.cmarco.weather.data.relabel("Chicago, Jalisco, MX"))
+        assertEquals("Washington", dev.cmarco.weather.data.relabel("Washington"))
+        assertEquals("Atlanta, GA", dev.cmarco.weather.data.relabel("Atlanta, GA"))
+    }
+}

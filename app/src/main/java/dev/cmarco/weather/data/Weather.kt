@@ -114,10 +114,7 @@ object WeatherApi {
         val results = root.optJSONArray("results") ?: return emptyList()
         return (0 until results.length()).map { i ->
             val r = results.getJSONObject(i)
-            val label = listOf(r.optString("name"), r.optString("admin1"), r.optString("country_code"))
-                .filter { it.isNotBlank() }
-                .distinct()
-                .joinToString(", ")
+            val label = placeLabel(r.optString("name"), r.optString("admin1"), r.optString("country_code"))
             Place(label, r.getDouble("latitude"), r.getDouble("longitude"))
         }
     }
