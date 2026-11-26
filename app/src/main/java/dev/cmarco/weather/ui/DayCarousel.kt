@@ -529,7 +529,24 @@ private fun DayCard(
                         Spacer(Modifier.width(8.dp))
                         Text(emoji, fontSize = 28.sp)
                     }
-                    Text(description, style = MaterialTheme.typography.labelMedium, color = muted, maxLines = 1)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            description,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = muted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "feels ${formatTemp(weather.currentFeels)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = muted,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
                 }
                 emphasized -> {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -563,16 +580,12 @@ private fun DayCard(
                 Stat("High", formatTemp(day.high), valueStyle, Modifier.weight(1f))
                 Stat("Low", formatTemp(day.low), valueStyle, Modifier.weight(1f))
             }
+            // Chance of rain big, amount in the label.
             Stat(
-                label = if (day.precipProb != null) "Precip · ${day.precipProb}%" else "Precip",
-                value = formatPrecip(day.precip, weather.fahrenheit),
+                label = "Precip · ${formatPrecip(day.precip, weather.fahrenheit)}",
+                value = if (day.precipProb != null) "${day.precipProb}%" else "–",
                 valueStyle = valueStyle,
             )
-            if (isToday) {
-                Stat("Feels like · now", formatTemp(weather.currentFeels), valueStyle)
-            } else {
-                Stat("Feels like", "${formatTemp(day.feelsHigh)} / ${formatTemp(day.feelsLow)}", valueStyle)
-            }
         }
     }
 }

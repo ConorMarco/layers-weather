@@ -45,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -111,8 +112,14 @@ fun WeatherScreen(
                     }
                 }
             } else {
-                DayCarousel(weather)
-                Panel(Modifier.fillMaxWidth().height(200.dp)) {
+                // Tuck the cards up into the top bar: the centre card rises into the empty middle of the bar,
+                // below its text.
+                DayCarousel(weather, Modifier.layout { measurable, constraints ->
+                    val pull = 18.dp.roundToPx()
+                    val p = measurable.measure(constraints)
+                    layout(p.width, p.height - pull) { p.place(0, -pull) }
+                })
+                Panel(Modifier.fillMaxWidth().height(170.dp)) {
                     TempChart(weather, Modifier.fillMaxSize().padding(start = 4.dp, end = 10.dp, top = 10.dp, bottom = 6.dp))
                 }
                 Panel(Modifier.fillMaxWidth().weight(1f)) {
