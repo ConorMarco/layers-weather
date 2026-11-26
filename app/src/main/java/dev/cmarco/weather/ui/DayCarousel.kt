@@ -69,6 +69,8 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
@@ -87,6 +89,7 @@ import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sign
@@ -551,44 +554,13 @@ private fun DayCard(
             }
 
             when {
-                isToday && emphasized -> {
-                    // Two columns: the temperature with feels-like under it, the icon with the status under it.
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        Column {
-                            Text(
-                                formatTemp(weather.currentTemp),
-                                fontSize = 44.sp,
-                                lineHeight = TempLineHeight,
-                                fontWeight = FontWeight.Light,
-                            )
-                            Text(
-                                "feels ${formatTemp(weather.currentFeels)}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = muted,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                            // Same height as the temperature line, so the icon is centred on the number.
-                            Box(
-                                Modifier.height(with(LocalDensity.current) { TempLineHeight.toDp() }),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                // Digits sit above the line's middle (no descenders): nudge up to match.
-                                Text(emoji, fontSize = 28.sp, modifier = Modifier.offset(y = (-4).dp))
-                            }
-                            Text(
-                                description,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = muted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
+                isToday && emphasized -> CurrentConditions(
+                    temp = formatTemp(weather.currentTemp),
+                    feels = "feels ${formatTemp(weather.currentFeels)}",
+                    emoji = emoji,
+                    description = description,
+                    color = muted,
+                )
                 emphasized -> {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(emoji, fontSize = 36.sp)
@@ -627,6 +599,63 @@ private fun DayCard(
                 value = if (day.precipProb != null) "${day.precipProb}%" else "–",
                 valueStyle = valueStyle,
             )
+        }
+    }
+}
+
+/**
+ * Today's current temperature with feels-like under it, and the weather icon (centred on the
+ * number) with the status under it. A long status may run left, up to the feels-like text; if it
+ * still doesn't fit, a multi-word status stacks its words on two lines, and only failing that shrinks.
+ */
+@Composable
+private fun CurrentConditions(temp: String, feels: String, emoji: String, description: String, color: Color) {
+    val label = MaterialTheme.typography.labelMedium
+    val measurer = rememberTextMeasurer()
+    Layout(
+        content = {
+            Text(temp, fontSize = 44.sp, lineHeight = TempLineHeight, fontWeight = FontWeight.Light)
+            Text(emoji, fontSize = 28.sp)
+            Text(feels, style = label, color = color, maxLines = 1, softWrap = false)
+            Text(description, style = label, color = color, maxLines = 1, softWrap = false)
+            Text(description.replace(' ', '\n'), style = label, color = color, textAlign = TextAlign.Center, softWrap = false)
+        },
+    ) { measurables, constraints ->
+        val width = constraints.maxWidth
+        val gap = 8.dp.roundToPx()
+        val loose = Constraints()
+        val tempP = measurables[0].measure(loose)
+        val emojiP = measurables[1].measure(loose)
+        val feelsP = measurables[2].measure(loose)
+        val lineHeight = max(tempP.height, TempLineHeight.roundToPx())
+        // Centre of the space right of the number, where the icon (and ideally the status) goes.
+        val iconCenter = (tempP.width + gap + width) / 2
+        val minLeft = feelsP.width + gap
+        val fitted = (width - minLeft).toFloat()
+        val oneLine = measurer.measure(description, label, softWrap = false).size.width
+        // Stack the words (one per line, at most two lines) when the status won't fit on one line.
+        val words = description.split(' ')
+        val stack = oneLine > fitted && words.size == 2 &&
+            words.all { measurer.measure(it, label, softWrap = false).size.width <= fitted }
+        val descP = measurables[if (stack) 4 else 3].measure(loose)
+        val scale = if (descP.width > fitted) fitted / descP.width else 1f
+        val descLeft = if (scale < 1f) minLeft
+        else (iconCenter - descP.width / 2).coerceAtMost(width - descP.width).coerceAtLeast(minLeft)
+        // A stacked status grows upwards (its last line level with feels-like) so the card doesn't get
+        // taller; the icon moves up just enough to stay clear of it.
+        val descY = if (stack) lineHeight + feelsP.height - descP.height else lineHeight
+        // Digits sit above the line's middle (no descenders): nudge the icon up to match.
+        val centredIconY = (lineHeight - emojiP.height) / 2 - 4.dp.roundToPx()
+        val iconY = min(centredIconY, descY - emojiP.height + 4.dp.roundToPx())
+        layout(width, lineHeight + max(feelsP.height, descY + descP.height - lineHeight)) {
+            tempP.place(0, 0)
+            emojiP.place(iconCenter - emojiP.width / 2, iconY)
+            feelsP.place(0, lineHeight)
+            descP.placeWithLayer(descLeft, descY) {
+                transformOrigin = TransformOrigin(0f, 0.5f)
+                scaleX = scale
+                scaleY = scale
+            }
         }
     }
 }
