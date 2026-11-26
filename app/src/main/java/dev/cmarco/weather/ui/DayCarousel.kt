@@ -61,6 +61,9 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
@@ -88,6 +91,7 @@ import kotlin.math.sqrt
  * How far the centred card can move from today, in days. Kept under a week so the centred card is
  * never the same weekday as today; slots beyond it show end cards instead of weather.
  */
+private val TempLineHeight = 48.sp
 private const val MaxOffset = 6
 
 /** The centred card is this much wider than its neighbours. */
@@ -524,28 +528,41 @@ private fun DayCard(
 
             when {
                 isToday && emphasized -> {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(formatTemp(weather.currentTemp), fontSize = 44.sp, fontWeight = FontWeight.Light)
+                    // Two columns: the temperature with feels-like under it, the icon with the status under it.
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Column {
+                            Text(
+                                formatTemp(weather.currentTemp),
+                                fontSize = 44.sp,
+                                lineHeight = TempLineHeight,
+                                fontWeight = FontWeight.Light,
+                            )
+                            Text(
+                                "feels ${formatTemp(weather.currentFeels)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = muted,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
                         Spacer(Modifier.width(8.dp))
-                        Text(emoji, fontSize = 28.sp)
-                    }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            description,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = muted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            "feels ${formatTemp(weather.currentFeels)}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = muted,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
+                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                            // Same height as the temperature line, so the icon is centred on the number.
+                            Box(
+                                Modifier.height(with(LocalDensity.current) { TempLineHeight.toDp() }),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                // Digits sit above the line's middle (no descenders): nudge up to match.
+                                Text(emoji, fontSize = 28.sp, modifier = Modifier.offset(y = (-4).dp))
+                            }
+                            Text(
+                                description,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = muted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
                 emphasized -> {
