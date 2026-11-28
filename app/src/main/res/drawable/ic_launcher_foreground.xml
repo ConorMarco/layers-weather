@@ -1,12 +1,40 @@
+<!-- Clothing layers in the day colours: a yellow tee under a green V-neck sweater under an open blue jacket. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path
-        android:fillColor="#FFC83D"
-        android:pathData="M62,44m-13,0a13,13 0,1 1,26 0a13,13 0,1 1,-26 0" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M40,70a9,9 0,0 1,0 -18a12,12 0,0 1,23 -2a10,10 0,0 1,5 20z" />
+    <group android:translateX="54" android:translateY="52" android:scaleX="0.93" android:scaleY="0.93">
+        <path
+            android:fillColor="#EDA100"
+            android:pathData="M-7,-22 Q0,-17 7,-22 L13,-20 L13.5,26 L-13.5,26 L-13,-20 Z" />
+        <path
+            android:fillColor="#008300"
+            android:pathData="M-7,-22 L0,-8 L7,-22 L15,-19 Q22,-16 24,-8 L28.5,20 L19.5,21.5 L16,-3 L15.5,20 L-15.5,20 L-16,-3 L-19.5,21.5 L-28.5,20 L-24,-8 Q-22,-16 -15,-19 Z"
+            android:strokeColor="@color/ic_launcher_background"
+            android:strokeWidth="2.6"
+            android:strokeLineJoin="round" />
+        <path
+            android:fillColor="#2A78D6"
+            android:pathData="M-8.5,-22.5 L-15.5,-19.5 Q-22.5,-16.5 -25,-8 L-29,11 L-19.5,12.5 L-17,-3 L-17,12 L-8,12 L-8.5,-7 Z"
+            android:strokeColor="@color/ic_launcher_background"
+            android:strokeWidth="2.6"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M-9.8,-20 L-9.3,12"
+            android:strokeColor="#1E5EAD"
+            android:strokeWidth="2.2"
+            android:strokeLineJoin="round" />
+        <path
+            android:fillColor="#2A78D6"
+            android:pathData="M8.5,-22.5 L15.5,-19.5 Q22.5,-16.5 25,-8 L29,11 L19.5,12.5 L17,-3 L17,12 L8,12 L8.5,-7 Z"
+            android:strokeColor="@color/ic_launcher_background"
+            android:strokeWidth="2.6"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M9.8,-20 L9.3,12"
+            android:strokeColor="#1E5EAD"
+            android:strokeWidth="2.2"
+            android:strokeLineJoin="round" />
+    </group>
 </vector>

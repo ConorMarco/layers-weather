@@ -1,4 +1,4 @@
-# Weather
+# Layers
 
 An Android app that puts yesterday, today and tomorrow side by side, showing basic weather up to a week in either direction. I dress bassed on whether it's warmer and cooler than yesterday, so it also charts hourly temperatures to compare against yesterday.
 
@@ -20,7 +20,7 @@ Connect the phone over USB, then run:
 ./gradlew installDebug
 ```
 
-The app appears as **Weather**. To build an APK without installing it, run `./gradlew assembleDebug`. The file is written to `app/build/outputs/apk/debug/app-debug.apk`.
+The app appears as **Layers**. To build an APK without installing it, run `./gradlew assembleDebug`. The file is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Tests
 
