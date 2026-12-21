@@ -53,8 +53,27 @@ object DeviceLocation {
     @Suppress("DEPRECATION")
     fun placeName(context: Context, lat: Double, lon: Double): String? = runCatching {
         if (!Geocoder.isPresent()) return null
-        val a = Geocoder(context, Locale.getDefault()).getFromLocation(lat, lon, 1)?.firstOrNull() ?: return null
-        val city = a.locality ?: a.subAdminArea ?: a.adminArea ?: return null
+        val results = Geocoder(context, Locale.getDefault()).getFromLocation(lat, lon, 10).orEmpty()
+        val town = pickTown(results.map { GeocodedAddress(it.locality, it.featureName) })
+        val a = results.firstOrNull { town != null && it.locality == town } ?: results.firstOrNull() ?: return null
+        val city = town ?: a.subAdminArea ?: a.adminArea ?: return null
         placeLabel(city, a.adminArea?.takeIf { it != city }, a.countryCode)
     }.getOrNull()
+}
+
+/** The parts of a reverse-geocoder result [pickTown] looks at. */
+data class GeocodedAddress(val locality: String?, val featureName: String?)
+
+/**
+ * Picks the town from reverse-geocoder results, nearest first. The nearest result can be a river
+ * or landmark filed under the neighbouring town, so prefer the town-level result (its feature name
+ * is the town itself), then the town most results are in, then the nearest.
+ */
+fun pickTown(results: List<GeocodedAddress>): String? {
+    val towns = results.mapNotNull { it.locality }
+    if (towns.isEmpty()) return null
+    results.firstOrNull { it.locality != null && it.locality == it.featureName }?.let { return it.locality }
+    val counts = towns.groupingBy { it }.eachCount()
+    val most = counts.values.max()
+    return towns.first { counts[it] == most }
 }

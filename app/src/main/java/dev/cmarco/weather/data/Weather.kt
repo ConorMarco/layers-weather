@@ -105,18 +105,29 @@ object WeatherApi {
         )
     }
 
+    /** Searches by name, understanding "York, SC", "york sc", "paris france", "ft mill" and the like. */
     fun search(query: String): List<Place> {
-        val q = URLEncoder.encode(query.trim(), "UTF-8")
-        val lang = Locale.getDefault().language
-        val root = JSONObject(
-            httpGet("https://geocoding-api.open-meteo.com/v1/search?name=$q&count=8&language=$lang")
-        )
-        val results = root.optJSONArray("results") ?: return emptyList()
-        return (0 until results.length()).map { i ->
-            val r = results.getJSONObject(i)
-            val label = placeLabel(r.optString("name"), r.optString("admin1"), r.optString("country_code"))
-            Place(label, r.getDouble("latitude"), r.getDouble("longitude"))
+        val parsed = parsePlaceQuery(query)
+        if (parsed.within != null) {
+            val found = searchName(parsed.name, parsed.within)
+            // A region the user typed after a comma is meant; one guessed from the last word may
+            // really be part of the name, so fall back to searching for the whole query.
+            if (found.isNotEmpty() || parsed.explicit) return found
         }
+        return searchName(query.trim(), null)
+    }
+
+    private fun searchName(name: String, within: String?): List<Place> {
+        val results = nameVariants(name).flatMap { geocode(it) }
+        return rankResults(results, name, within).take(8).map { it.toPlace() }
+    }
+
+    private fun geocode(name: String): List<GeoResult> {
+        val q = URLEncoder.encode(name, "UTF-8")
+        val lang = Locale.getDefault().language
+        return parseGeoResults(
+            httpGet("https://geocoding-api.open-meteo.com/v1/search?name=$q&count=100&language=$lang")
+        )
     }
 
     private fun coord(v: Double) = String.format(Locale.US, "%.4f", v)

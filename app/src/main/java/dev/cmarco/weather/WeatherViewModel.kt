@@ -40,6 +40,35 @@ data class UiState(
 /** Two places are the same if they are within about a kilometre of each other. */
 fun Place.samePlace(other: Place) = Math.abs(lat - other.lat) < 0.01 && Math.abs(lon - other.lon) < 0.01
 
+/**
+ * Two places are in the same town if they have the same name and are within [SAME_TOWN_KM] of
+ * each other (the distance check keeps apart different towns that share a name).
+ */
+fun Place.sameTown(other: Place) = name == other.name && distanceKm(other) < SAME_TOWN_KM
+
+private const val SAME_TOWN_KM = 50.0
+
+/** Great-circle distance in kilometres. */
+fun Place.distanceKm(other: Place): Double {
+    val dLat = Math.toRadians(other.lat - lat)
+    val dLon = Math.toRadians(other.lon - lon)
+    val a = Math.sin(dLat / 2).let { it * it } +
+        Math.cos(Math.toRadians(lat)) * Math.cos(Math.toRadians(other.lat)) * Math.sin(dLon / 2).let { it * it }
+    return 2 * 6371.0 * Math.asin(Math.sqrt(a))
+}
+
+/**
+ * If [device] is in the same town as a starred place but not on the same spot (a search result
+ * sits at the town centre; the device is wherever you are in town), moves that starred place to
+ * the device's spot, so the town isn't listed twice. Returns null if nothing changes.
+ */
+fun List<Place>.withStarMovedTo(device: Place): List<Place>? {
+    if (any { it.samePlace(device) }) return null
+    val i = indexOfFirst { it.sameTown(device) }
+    if (i < 0) return null
+    return toMutableList().also { it[i] = device.copy(device = false) }
+}
+
 class WeatherViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("weather", Context.MODE_PRIVATE)
     private val _state = MutableStateFlow(
@@ -119,6 +148,7 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
                 .putFloat("device_lon", place.lon.toFloat())
                 .apply()
             _state.update { it.copy(devicePlace = place) }
+            _state.value.starred.withStarMovedTo(place)?.let { saveStarred(it) }
         }
         // Keep the old forecast on screen only if it is for (roughly) the same spot.
         _state.update {
@@ -165,10 +195,14 @@ class WeatherViewModel(app: Application) : AndroidViewModel(app) {
         val current = _state.value.starred
         val next = if (current.any { it.samePlace(place) }) current.filterNot { it.samePlace(place) }
         else sortedByName(current + place.copy(device = false))
+        saveStarred(next)
+    }
+
+    private fun saveStarred(places: List<Place>) {
         val json = JSONArray()
-        next.forEach { json.put(JSONObject().put("name", it.name).put("lat", it.lat).put("lon", it.lon)) }
+        places.forEach { json.put(JSONObject().put("name", it.name).put("lat", it.lat).put("lon", it.lon)) }
         prefs.edit().putString("starred", json.toString()).apply()
-        _state.update { it.copy(starred = next) }
+        _state.update { it.copy(starred = places) }
     }
 
     private fun sortedByName(places: List<Place>) = places.sortedBy { it.name.lowercase(Locale.getDefault()) }

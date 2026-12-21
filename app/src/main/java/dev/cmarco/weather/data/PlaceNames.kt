@@ -26,7 +26,7 @@ fun relabel(name: String): String {
     return placeLabel(parts[0], parts[1], parts[2])
 }
 
-private val UsStates = mapOf(
+internal val UsStates = mapOf(
     "alabama" to "AL", "alaska" to "AK", "arizona" to "AZ", "arkansas" to "AR", "california" to "CA",
     "colorado" to "CO", "connecticut" to "CT", "delaware" to "DE", "district of columbia" to "DC",
     "washington, d.c." to "DC", "florida" to "FL", "georgia" to "GA", "hawaii" to "HI", "idaho" to "ID",
