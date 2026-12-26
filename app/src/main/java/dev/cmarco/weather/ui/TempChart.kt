@@ -44,6 +44,7 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 private val GutterLeft = 34.dp
 private val GutterBottom = 18.dp
@@ -69,6 +70,15 @@ fun TempChart(weather: Weather, modifier: Modifier = Modifier) {
         }
     }
     val values = series.flatten().filterNotNull()
+    // Today's precipitation per hour: entry k is what falls between k:00 and k+1:00. Open-Meteo stamps
+    // each amount with the end of its hour, so that's today's hours 1..23 then tomorrow's midnight.
+    val rain = remember(weather) {
+        val today = weather.days[weather.todayIndex].hourlyPrecip
+        val next = weather.days[weather.todayIndex + 1].hourlyPrecip
+        (today.drop(1) + next.take(1)).map { it ?: 0.0 }
+    }
+    val rainColor = colors[2].copy(alpha = 0.22f)
+    val rainFull = if (weather.fahrenheit) RainFullInches else RainFullMm
     var selectedHour by remember(weather) { mutableStateOf<Int?>(null) }
 
     Column(modifier) {
@@ -102,7 +112,9 @@ fun TempChart(weather: Weather, modifier: Modifier = Modifier) {
             Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .semantics { contentDescription = "Hourly temperature for yesterday, today and tomorrow" }
+                .semantics {
+                    contentDescription = "Hourly temperature for yesterday, today and tomorrow, over today's precipitation"
+                }
                 .pointerInput(weather) {
                     val left = GutterLeft.toPx()
                     fun pick(x: Float) {
@@ -125,6 +137,9 @@ fun TempChart(weather: Weather, modifier: Modifier = Modifier) {
             val plotH = size.height - top - GutterBottom.toPx()
             fun x(hour: Float) = left + plotW * hour / 24f
             fun y(v: Double) = top + plotH * (1f - ((v - lo) / (hi - lo)).toFloat())
+
+            // Today's precipitation, behind everything else.
+            if (rain.any { it > 0.0 }) drawRain(rain, rainFull, rainColor, ::x, top, top + plotH)
 
             // Horizontal grid + y labels
             var tick = lo
@@ -206,6 +221,62 @@ fun TempChart(weather: Weather, modifier: Modifier = Modifier) {
                     }
                 }
             }
+        }
+    }
+}
+
+/** Hourly precipitation that fills the plot's full height (heavy rain); lighter amounts scale by square root. */
+private const val RainFullMm = 8.0
+private const val RainFullInches = 0.3
+
+/**
+ * Smoothed area for hourly precipitation amounts: each hour's amount is placed at the middle of its hour
+ * and joined with a monotone cubic, so the curve never dips below zero or overshoots between hours.
+ * Height is sqrt(amount / full), so drizzle still shows while heavy rain doesn't flatten everything else.
+ */
+private fun DrawScope.drawRain(
+    amounts: List<Double>,
+    full: Double,
+    color: Color,
+    x: (Float) -> Float,
+    top: Float,
+    bottom: Float,
+) {
+    val frac = amounts.map { sqrt((it / full).coerceIn(0.0, 1.0)).toFloat() }
+    val hours = listOf(0f) + frac.indices.map { it + 0.5f } + listOf(frac.size.toFloat())
+    val levels = listOf(frac.first()) + frac + listOf(frac.last())
+    val px = hours.map(x)
+    val py = levels.map { bottom - (bottom - top) * it }
+    val tangents = monotoneTangents(px, py)
+
+    val path = Path()
+    path.moveTo(px.first(), bottom)
+    path.lineTo(px.first(), py.first())
+    for (i in 0 until px.size - 1) {
+        val third = (px[i + 1] - px[i]) / 3f
+        path.cubicTo(
+            px[i] + third, py[i] + tangents[i] * third,
+            px[i + 1] - third, py[i + 1] - tangents[i + 1] * third,
+            px[i + 1], py[i + 1],
+        )
+    }
+    path.lineTo(px.last(), bottom)
+    path.close()
+    drawPath(path, color)
+}
+
+/** Fritsch–Butland tangents: a cubic through these points with these slopes stays monotone between them. */
+internal fun monotoneTangents(xs: List<Float>, ys: List<Float>): List<Float> {
+    val n = xs.size
+    if (n < 2) return List(n) { 0f }
+    val h = (0 until n - 1).map { xs[it + 1] - xs[it] }
+    val d = (0 until n - 1).map { (ys[it + 1] - ys[it]) / h[it] }
+    return List(n) { i ->
+        when {
+            i == 0 -> d[0]
+            i == n - 1 -> d[n - 2]
+            d[i - 1] * d[i] <= 0f -> 0f
+            else -> 3f * (h[i - 1] + h[i]) / ((2f * h[i] + h[i - 1]) / d[i - 1] + (h[i] + 2f * h[i - 1]) / d[i])
         }
     }
 }
