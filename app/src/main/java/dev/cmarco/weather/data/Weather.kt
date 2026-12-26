@@ -22,8 +22,8 @@ data class DayWeather(
     val code: Int?,
     /** Temperature for local hours 0..23; null where the API has no value. */
     val hourly: List<Double?>,
-    /** Precipitation (rain, showers and snow as water) in the hour ending at local hours 0..23; null where missing. */
-    val hourlyPrecip: List<Double?> = List(24) { null },
+    /** Chance of precipitation (0..100) in the hour ending at local hours 0..23; null where missing. */
+    val hourlyPrecipProb: List<Double?> = List(24) { null },
 )
 
 data class Weather(
@@ -52,7 +52,7 @@ object WeatherApi {
             "?latitude=${coord(lat)}&longitude=${coord(lon)}" +
             "&daily=temperature_2m_max,temperature_2m_min,apparent_temperature_max," +
             "apparent_temperature_min,precipitation_sum,precipitation_probability_max,weather_code" +
-            "&hourly=temperature_2m,precipitation" +
+            "&hourly=temperature_2m,precipitation_probability" +
             "&current=temperature_2m,apparent_temperature,weather_code" +
             "&past_days=$DAYS_EACH_SIDE&forecast_days=${DAYS_EACH_SIDE + 1}&timezone=auto" + units
     }
@@ -75,13 +75,13 @@ object WeatherApi {
         val hourly = root.getJSONObject("hourly")
         val times = hourly.getJSONArray("time")
         val temps = hourly.getJSONArray("temperature_2m")
-        val precips = hourly.optJSONArray("precipitation")
-        val precipByDate = HashMap<String, Array<Double?>>()
+        val probs = hourly.optJSONArray("precipitation_probability")
+        val probByDate = HashMap<String, Array<Double?>>()
         for (i in 0 until times.length()) {
             val t = times.getString(i) // 2026-11-14T05:00
             val hour = t.substring(11, 13).toInt()
             hourlyByDate.getOrPut(t.substring(0, 10)) { arrayOfNulls(24) }[hour] = temps.dbl(i)
-            if (precips != null) precipByDate.getOrPut(t.substring(0, 10)) { arrayOfNulls(24) }[hour] = precips.dbl(i)
+            if (probs != null) probByDate.getOrPut(t.substring(0, 10)) { arrayOfNulls(24) }[hour] = probs.dbl(i)
         }
 
         val days = (0 until dates.length()).map { i ->
@@ -96,7 +96,7 @@ object WeatherApi {
                 precipProb = daily.getJSONArray("precipitation_probability_max").dbl(i)?.toInt(),
                 code = daily.getJSONArray("weather_code").dbl(i)?.toInt(),
                 hourly = hourlyByDate[date]?.toList() ?: List(24) { null },
-                hourlyPrecip = precipByDate[date]?.toList() ?: List(24) { null },
+                hourlyPrecipProb = probByDate[date]?.toList() ?: List(24) { null },
             )
         }
 

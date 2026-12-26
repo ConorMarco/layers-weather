@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.drawText
@@ -47,9 +48,9 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.roundToInt
-import kotlin.math.sqrt
 
 private val GutterLeft = 34.dp
+private val ScaleGap = 4.dp
 private val GutterBottom = 18.dp
 private val PadTop = 6.dp
 
@@ -72,6 +73,9 @@ fun TempChart(
     val surface = MaterialTheme.colorScheme.surfaceContainer
     val labelStyle = MaterialTheme.typography.labelSmall.copy(color = muted)
     val measurer = rememberTextMeasurer()
+    // Room for the precipitation scale on the right, at whatever size the phone's font setting makes it.
+    val gutterRight = measurer.measure("100%", labelStyle).size.width +
+        with(LocalDensity.current) { ScaleGap.toPx() }
     val is24h = DateFormat.is24HourFormat(LocalContext.current)
 
     // Yesterday, today, tomorrow. Each series runs 0..24: the point at 24:00 is the next day's midnight reading.
@@ -82,15 +86,14 @@ fun TempChart(
         }
     }
     val values = series.flatten().filterNotNull()
-    // Today's precipitation per hour: entry k is what falls between k:00 and k+1:00. Open-Meteo stamps
-    // each amount with the end of its hour, so that's today's hours 1..23 then tomorrow's midnight.
+    // Today's chance of precipitation per hour: entry k covers k:00 to k+1:00. Open-Meteo stamps
+    // each chance with the end of its hour, so that's today's hours 1..23 then tomorrow's midnight.
     val rain = remember(weather) {
-        val today = weather.days[weather.todayIndex].hourlyPrecip
-        val next = weather.days[weather.todayIndex + 1].hourlyPrecip
+        val today = weather.days[weather.todayIndex].hourlyPrecipProb
+        val next = weather.days[weather.todayIndex + 1].hourlyPrecipProb
         (today.drop(1) + next.take(1)).map { it ?: 0.0 }
     }
     val rainColor = colors[2].copy(alpha = 0.22f)
-    val rainFull = if (weather.fahrenheit) RainFullInches else RainFullMm
 
     Column(modifier) {
         // Legend doubles as the readout for the selected hour. Spread across the chart: yesterday at the
@@ -131,12 +134,12 @@ fun TempChart(
                 .fillMaxWidth()
                 .weight(1f)
                 .semantics {
-                    contentDescription = "Hourly temperature for yesterday, today and tomorrow, over today's precipitation"
+                    contentDescription = "Hourly temperature for yesterday, today and tomorrow, over today's chance of precipitation"
                 }
-                .pointerInput(weather) {
+                .pointerInput(weather, gutterRight) {
                     val left = GutterLeft.toPx()
                     fun pick(x: Float) {
-                        val frac = ((x - left) / (size.width - left)).coerceIn(0f, 1f)
+                        val frac = ((x - left) / (size.width - left - gutterRight)).coerceIn(0f, 1f)
                         selectHour((frac * 24).roundToInt())
                     }
                     awaitEachGesture {
@@ -151,19 +154,27 @@ fun TempChart(
         ) {
             val left = GutterLeft.toPx()
             val top = PadTop.toPx()
-            val plotW = size.width - left
+            val right = size.width - gutterRight
+            val plotW = right - left
             val plotH = size.height - top - GutterBottom.toPx()
             fun x(hour: Float) = left + plotW * hour / 24f
             fun y(v: Double) = top + plotH * (1f - ((v - lo) / (hi - lo)).toFloat())
 
-            // Today's precipitation, behind everything else.
-            if (rain.any { it > 0.0 }) drawRain(rain, rainFull, rainColor, ::x, top, top + plotH)
+            // Today's chance of precipitation, behind everything else.
+            if (rain.any { it > 0.0 }) drawRain(rain, rainColor, ::x, top, top + plotH)
+
+            // Its scale on the right: always 0 to 100%, whatever the forecast.
+            for (percent in 0..100 step 50) {
+                val text = measurer.measure("$percent%", labelStyle)
+                val ty = top + plotH * (1f - percent / 100f)
+                drawText(text, topLeft = Offset(right + ScaleGap.toPx(), ty - text.size.height / 2f))
+            }
 
             // Horizontal grid + y labels
             var tick = lo
             while (tick <= hi + 1e-6) {
                 val ty = y(tick)
-                drawLine(grid, Offset(left, ty), Offset(size.width, ty), strokeWidth = 1.dp.toPx())
+                drawLine(grid, Offset(left, ty), Offset(right, ty), strokeWidth = 1.dp.toPx())
                 val text = measurer.measure("${tick.roundToInt()}°", labelStyle)
                 drawText(text, topLeft = Offset(left - text.size.width - 6.dp.toPx(), ty - text.size.height / 2f))
                 tick += step
@@ -175,11 +186,11 @@ fun TempChart(
                 val text = measurer.measure(
                     hourLabel(h, is24h, long = true), labelStyle.copy(color = ink, fontWeight = FontWeight.Bold)
                 )
-                text to (x(h.toFloat()) - text.size.width / 2f).coerceIn(left, size.width - text.size.width)
+                text to (x(h.toFloat()) - text.size.width / 2f).coerceIn(left, right - text.size.width)
             }
             for (h in 0..24 step 6) {
                 val text = measurer.measure(hourLabel(h, is24h, long = false), labelStyle)
-                val tx = (x(h.toFloat()) - text.size.width / 2f).coerceIn(left, size.width - text.size.width)
+                val tx = (x(h.toFloat()) - text.size.width / 2f).coerceIn(left, right - text.size.width)
                 val hidden = selected != null &&
                     tx < selected.second + selected.first.size.width + gap &&
                     tx + text.size.width + gap > selected.second
@@ -243,24 +254,18 @@ fun TempChart(
     }
 }
 
-/** Hourly precipitation that fills the plot's full height (heavy rain); lighter amounts scale by square root. */
-private const val RainFullMm = 8.0
-private const val RainFullInches = 0.3
-
 /**
- * Smoothed area for hourly precipitation amounts: each hour's amount is placed at the middle of its hour
+ * Smoothed area for hourly chances of precipitation (0..100): each hour's chance is placed at the middle of its hour
  * and joined with a monotone cubic, so the curve never dips below zero or overshoots between hours.
- * Height is sqrt(amount / full), so drizzle still shows while heavy rain doesn't flatten everything else.
  */
 private fun DrawScope.drawRain(
-    amounts: List<Double>,
-    full: Double,
+    percents: List<Double>,
     color: Color,
     x: (Float) -> Float,
     top: Float,
     bottom: Float,
 ) {
-    val frac = amounts.map { sqrt((it / full).coerceIn(0.0, 1.0)).toFloat() }
+    val frac = percents.map { (it / 100.0).coerceIn(0.0, 1.0).toFloat() }
     val hours = listOf(0f) + frac.indices.map { it + 0.5f } + listOf(frac.size.toFloat())
     val levels = listOf(frac.first()) + frac + listOf(frac.last())
     val px = hours.map(x)
