@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -28,15 +29,18 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import dev.cmarco.weather.data.Weather
 import kotlin.math.ceil
@@ -79,25 +83,32 @@ fun TempChart(
     val values = series.flatten().filterNotNull()
 
     Column(modifier) {
-        // Legend doubles as the readout for the selected hour.
+        // Legend doubles as the readout for the selected hour. Spread across the chart: yesterday at the
+        // left edge, tomorrow at the right, equal gaps either side of today.
         Row(
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth().padding(start = 8.dp, bottom = 4.dp),
+            modifier = Modifier.fillMaxWidth().padding(start = 8.dp, bottom = 4.dp).shrinkToFitWidth(),
         ) {
             DayNames.forEachIndexed { i, name ->
-                LegendSwatch(i, colors[i])
-                Spacer(Modifier.width(4.dp))
-                Text(name, style = MaterialTheme.typography.labelMedium, color = muted)
-                selectedHour?.let { h ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    // The least gap between days, when there's no room to spare.
+                    modifier = Modifier.padding(start = if (i > 0) 10.dp else 0.dp),
+                ) {
+                    LegendSwatch(i, colors[i])
                     Spacer(Modifier.width(4.dp))
-                    Text(
-                        formatTemp(series[i].getOrNull(h)),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = ink,
-                    )
+                    Text(name, style = MaterialTheme.typography.labelLarge, color = muted)
+                    selectedHour?.let { h ->
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            formatTemp(series[i].getOrNull(h)),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = ink,
+                        )
+                    }
                 }
-                Spacer(Modifier.width(10.dp))
             }
         }
 
@@ -213,6 +224,22 @@ fun TempChart(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * Lays the content out on one line, at least as wide as the space available, then scales it down if its
+ * natural width is more than that (small screen or large font). Keeps its unscaled height, so nothing below it moves.
+ */
+private fun Modifier.shrinkToFitWidth() = layout { measurable, constraints ->
+    val p = measurable.measure(Constraints(minWidth = constraints.maxWidth))
+    val fit = if (p.width > constraints.maxWidth) constraints.maxWidth / p.width.toFloat() else 1f
+    layout(constraints.maxWidth, p.height) {
+        p.placeWithLayer(0, 0) {
+            transformOrigin = TransformOrigin(0f, 0.5f)
+            scaleX = fit
+            scaleY = fit
         }
     }
 }
