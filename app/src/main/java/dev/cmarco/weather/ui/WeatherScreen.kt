@@ -209,7 +209,7 @@ private fun MainContent(
                         weather,
                         selectedHour,
                         onSelectHour = { selectedHour = it },
-                        Modifier.fillMaxSize().padding(start = 4.dp, end = 6.dp, top = 10.dp, bottom = 6.dp),
+                        Modifier.fillMaxSize().padding(start = 4.dp, end = 4.dp, top = 10.dp, bottom = 6.dp),
                     )
                 }
                 Panel(Modifier.fillMaxWidth().weight(1f)) {

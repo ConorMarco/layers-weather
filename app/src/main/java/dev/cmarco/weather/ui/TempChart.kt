@@ -23,6 +23,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -43,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import dev.cmarco.weather.data.DayWeather
 import dev.cmarco.weather.data.Weather
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -50,7 +52,7 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 private val GutterLeft = 34.dp
-private val ScaleGap = 4.dp
+private val ScaleGap = 2.dp
 private val GutterBottom = 18.dp
 private val PadTop = 6.dp
 
@@ -73,9 +75,11 @@ fun TempChart(
     val surface = MaterialTheme.colorScheme.surfaceContainer
     val labelStyle = MaterialTheme.typography.labelSmall.copy(color = muted)
     val measurer = rememberTextMeasurer()
-    // Room for the precipitation scale on the right, at whatever size the phone's font setting makes it.
-    val gutterRight = measurer.measure("100%", labelStyle).size.width +
-        with(LocalDensity.current) { ScaleGap.toPx() }
+    // Precipitation scale on the right, its labels centred on one another. The chart runs up to the shorter
+    // ones; 100% pokes back into its top corner, which is usually empty.
+    val scale = listOf(0, 50, 100).map { it to measurer.measure("$it%", labelStyle) }
+    val scaleCenter = scale.last().second.size.width / 2f // from the right edge
+    val gutterRight = scaleCenter + scale[1].second.size.width / 2f + with(LocalDensity.current) { ScaleGap.toPx() }
     val is24h = DateFormat.is24HourFormat(LocalContext.current)
 
     // Yesterday, today, tomorrow. Each series runs 0..24: the point at 24:00 is the next day's midnight reading.
@@ -86,13 +90,15 @@ fun TempChart(
         }
     }
     val values = series.flatten().filterNotNull()
-    // Today's chance of precipitation per hour: entry k covers k:00 to k+1:00. Open-Meteo stamps
-    // each chance with the end of its hour, so that's today's hours 1..23 then tomorrow's midnight.
-    val rain = remember(weather) {
-        val today = weather.days[weather.todayIndex].hourlyPrecipProb
-        val next = weather.days[weather.todayIndex + 1].hourlyPrecipProb
-        (today.drop(1) + next.take(1)).map { it ?: 0.0 }
+    // Today's chance and amount of precipitation per hour: entry k covers k:00 to k+1:00. Open-Meteo stamps
+    // each with the end of its hour, so that's today's hours 1..23 then tomorrow's midnight. Entry 24, the
+    // hour after that, is only for the readout.
+    val (chances, amounts) = remember(weather) {
+        fun hours(of: (DayWeather) -> List<Double?>) =
+            of(weather.days[weather.todayIndex]).drop(1) + of(weather.days[weather.todayIndex + 1]).take(2)
+        hours { it.hourlyPrecipProb } to hours { it.hourlyPrecip }
     }
+    val rain = remember(chances) { chances.take(24).map { it ?: 0.0 } }
     val rainColor = colors[2].copy(alpha = 0.22f)
 
     Column(modifier) {
@@ -101,7 +107,7 @@ fun TempChart(
         Row(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth().padding(start = 8.dp, bottom = 4.dp).shrinkToFitWidth(),
+            modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 6.dp, bottom = 4.dp).shrinkToFitWidth(),
         ) {
             DayNames.forEachIndexed { i, name ->
                 Row(
@@ -164,39 +170,64 @@ fun TempChart(
             if (rain.any { it > 0.0 }) drawRain(rain, rainColor, ::x, top, top + plotH)
 
             // Its scale on the right: always 0 to 100%, whatever the forecast.
-            for (percent in 0..100 step 50) {
-                val text = measurer.measure("$percent%", labelStyle)
+            scale.forEach { (percent, text) ->
                 val ty = top + plotH * (1f - percent / 100f)
-                drawText(text, topLeft = Offset(right + ScaleGap.toPx(), ty - text.size.height / 2f))
+                drawText(
+                    text,
+                    topLeft = Offset(size.width - scaleCenter - text.size.width / 2f, ty - text.size.height / 2f),
+                )
             }
 
             // Horizontal grid + y labels
             var tick = lo
             while (tick <= hi + 1e-6) {
                 val ty = y(tick)
-                drawLine(grid, Offset(left, ty), Offset(right, ty), strokeWidth = 1.dp.toPx())
+                // The top line stops short of the 100% label instead of running into it.
+                val end = if (ty > top + 1f) right else minOf(right, size.width - scaleCenter * 2 - 2.dp.toPx())
+                drawLine(grid, Offset(left, ty), Offset(end, ty), strokeWidth = 1.dp.toPx())
                 val text = measurer.measure("${tick.roundToInt()}°", labelStyle)
                 drawText(text, topLeft = Offset(left - text.size.width - 6.dp.toPx(), ty - text.size.height / 2f))
                 tick += step
             }
-            // x labels; while scrubbing, the selected time replaces any axis label it would collide with.
+            // x labels; while scrubbing, the selected time sits under the line with the precipitation for the
+            // hour starting then beside it, and any axis label they would collide with is hidden.
             val labelY = top + plotH + 4.dp.toPx()
             val gap = 8.dp.toPx()
-            val selected = selectedHour?.let { h ->
-                val text = measurer.measure(
+            var taken: ClosedFloatingPointRange<Float>? = null
+            selectedHour?.let { h ->
+                val time = measurer.measure(
                     hourLabel(h, is24h, long = true), labelStyle.copy(color = ink, fontWeight = FontWeight.Bold)
                 )
-                text to (x(h.toFloat()) - text.size.width / 2f).coerceIn(left, right - text.size.width)
+                val timeX = (x(h.toFloat()) - time.size.width / 2f).coerceIn(left, right - time.size.width)
+                val timeEnd = timeX + time.size.width
+                drawText(time, topLeft = Offset(timeX, labelY))
+
+                val chance = chances[h]?.let { "${it.roundToInt()}%" } ?: "–"
+                val rainText = measurer.measure(
+                    "$chance · ${formatPrecip(amounts[h], weather.fahrenheit)}", labelStyle.copy(color = ink),
+                    softWrap = false,
+                )
+                val dropHeight = rainText.size.height * 0.65f
+                val dropWidth = dropHeight * RaindropAspect
+                val rainWidth = dropWidth + 4.dp.toPx() + rainText.size.width
+                // To the right of the time while that fits, then to the left. If neither side has room
+                // (small screen, large font), whichever has more, running on under the scales.
+                val fitsRight = timeEnd + gap + rainWidth <= right
+                val fitsLeft = timeX - gap - rainWidth >= left
+                val onRight = fitsRight || (!fitsLeft && right - timeEnd >= timeX - left)
+                val rainX = if (onRight) timeEnd + gap else timeX - gap - rainWidth
+                drawRaindrop(
+                    colors[2], Offset(rainX + dropWidth / 2f, labelY + rainText.size.height / 2f), dropHeight
+                )
+                drawText(rainText, topLeft = Offset(rainX + rainWidth - rainText.size.width, labelY))
+                taken = minOf(timeX, rainX)..maxOf(timeEnd, rainX + rainWidth)
             }
             for (h in 0..24 step 6) {
                 val text = measurer.measure(hourLabel(h, is24h, long = false), labelStyle)
                 val tx = (x(h.toFloat()) - text.size.width / 2f).coerceIn(left, right - text.size.width)
-                val hidden = selected != null &&
-                    tx < selected.second + selected.first.size.width + gap &&
-                    tx + text.size.width + gap > selected.second
+                val hidden = taken?.let { tx < it.endInclusive + gap && tx + text.size.width + gap > it.start } ?: false
                 if (!hidden) drawText(text, topLeft = Offset(tx, labelY))
             }
-            selected?.let { (text, tx) -> drawText(text, topLeft = Offset(tx, labelY)) }
 
             // "Now" marker
             val nowX = x(weather.nowHour)
@@ -284,6 +315,23 @@ private fun DrawScope.drawRain(
         )
     }
     path.lineTo(px.last(), bottom)
+    path.close()
+    drawPath(path, color)
+}
+
+/** Width of [drawRaindrop]'s drop relative to its height. */
+private const val RaindropAspect = 0.68f
+
+/** A filled raindrop, point up, [height] tall and centred on [center]. */
+private fun DrawScope.drawRaindrop(color: Color, center: Offset, height: Float) {
+    val radius = height * RaindropAspect / 2f
+    val tip = center.y - height / 2f
+    val middle = center.y + height / 2f - radius
+    val path = Path()
+    path.moveTo(center.x, tip)
+    path.cubicTo(center.x + radius * 0.3f, tip + height * 0.2f, center.x + radius, middle - radius * 0.7f, center.x + radius, middle)
+    path.arcTo(Rect(Offset(center.x, middle), radius), 0f, 180f, forceMoveTo = false)
+    path.cubicTo(center.x - radius, middle - radius * 0.7f, center.x - radius * 0.3f, tip + height * 0.2f, center.x, tip)
     path.close()
     drawPath(path, color)
 }

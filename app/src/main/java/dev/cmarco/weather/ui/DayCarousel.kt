@@ -521,7 +521,7 @@ private fun dayName(offset: Int, day: DayWeather): String = when (offset) {
     else -> day.date.dayOfWeek.getDisplayName(DateTextStyle.FULL, Locale.getDefault())
 }
 
-private fun formatPrecip(v: Double?, fahrenheit: Boolean): String = when {
+internal fun formatPrecip(v: Double?, fahrenheit: Boolean): String = when {
     v == null -> "–"
     fahrenheit -> String.format(Locale.getDefault(), "%.2f in", v)
     else -> String.format(Locale.getDefault(), "%.1f mm", v)

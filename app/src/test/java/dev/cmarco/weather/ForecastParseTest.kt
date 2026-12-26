@@ -48,16 +48,18 @@ class ForecastParseTest {
     }
 
     @Test
-    fun parsesHourlyPrecipitationChanceWhenPresent() {
+    fun parsesHourlyPrecipitationWhenPresent() {
         val root = org.json.JSONObject(json)
         val hourly = root.getJSONObject("hourly")
         val n = hourly.getJSONArray("time").length()
         hourly.put("precipitation_probability", org.json.JSONArray(List(n) { it % 101 }))
+        hourly.put("precipitation", org.json.JSONArray(List(n) { it * 0.1 }))
         val w = WeatherApi.parseForecast(root.toString(), fahrenheit = false)
 
         assertEquals(0.0, w.days[0].hourlyPrecipProb[0]!!, 1e-9)
         assertEquals(25.0, w.days[1].hourlyPrecipProb[1]!!, 1e-9)
-        // Older captures without hourly chances parse to nulls.
+        assertEquals(2.5, w.days[1].hourlyPrecip[1]!!, 1e-9)
+        // Older captures without hourly precipitation parse to nulls.
         assertTrue(WeatherApi.parseForecast(json, fahrenheit = false).days.all { d -> d.hourlyPrecipProb.all { it == null } })
     }
 
