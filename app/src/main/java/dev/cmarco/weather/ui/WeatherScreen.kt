@@ -61,6 +61,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -176,6 +177,8 @@ private fun MainContent(
                     }
                 }
             } else {
+                // Hour being read off the chart; tapping today in the cards clears it.
+                var selectedHour by remember(weather) { mutableStateOf<Int?>(null) }
                 Box(
                     Modifier.layout { measurable, constraints ->
                         // Tuck the cards up into the top bar: the centre card rises into the empty
@@ -185,7 +188,7 @@ private fun MainContent(
                         layout(p.width, p.height - pull) { p.place(0, -pull) }
                     },
                 ) {
-                    DayCarousel(weather, carousel)
+                    DayCarousel(weather, carousel, onToday = { selectedHour = null })
                     // Under the right-hand card, where the taller centre card leaves space: appears once
                     // the cards are scrolled away from today, and brings them back.
                     androidx.compose.animation.AnimatedVisibility(
@@ -202,7 +205,12 @@ private fun MainContent(
                     }
                 }
                 Panel(Modifier.fillMaxWidth().height(170.dp)) {
-                    TempChart(weather, Modifier.fillMaxSize().padding(start = 4.dp, end = 10.dp, top = 10.dp, bottom = 6.dp))
+                    TempChart(
+                        weather,
+                        selectedHour,
+                        onSelectHour = { selectedHour = it },
+                        Modifier.fillMaxSize().padding(start = 4.dp, end = 10.dp, top = 10.dp, bottom = 6.dp),
+                    )
                 }
                 Panel(Modifier.fillMaxWidth().weight(1f)) {
                     RadarMap(place.lat, place.lon, dark, Modifier.fillMaxSize())

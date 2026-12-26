@@ -51,6 +51,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
@@ -200,7 +201,13 @@ class DayCarouselState {
 fun rememberDayCarouselState() = remember { DayCarouselState() }
 
 @Composable
-fun DayCarousel(weather: Weather, state: DayCarouselState, modifier: Modifier = Modifier) {
+fun DayCarousel(
+    weather: Weather,
+    state: DayCarouselState,
+    /** Called when today is tapped, on its card (even if already centred) or via [DayCarouselState.scrollToToday]. */
+    onToday: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val colors = dayColors()
     val days = weather.days
     val today = weather.todayIndex
@@ -227,7 +234,12 @@ fun DayCarousel(weather: Weather, state: DayCarouselState, modifier: Modifier = 
         }
     }
 
-    SideEffect { state.goToday = { settle(today.toFloat()) } }
+    fun goToday() {
+        onToday()
+        settle(today.toFloat())
+    }
+
+    SideEffect { state.goToday = ::goToday }
     LaunchedEffect(days.first().date, today) {
         snapshotFlow { pos.roundToInt() != today }.collect { state.awayFromToday = it }
     }
@@ -346,7 +358,11 @@ fun DayCarousel(weather: Weather, state: DayCarouselState, modifier: Modifier = 
                         emphasized = i == centered,
                         // 1 in the centre slot, 0 at a side slot: the background fades between them.
                         highlight = (1f - abs(i - pos)).coerceIn(0f, 1f),
-                        onClick = if (i != centered) ({ settle(i.toFloat()) }) else null,
+                        onClick = when {
+                            offset == 0 -> ::goToday
+                            i != centered -> ({ settle(i.toFloat()) })
+                            else -> null
+                        },
                     )
                 }
             }
@@ -528,7 +544,9 @@ private fun DayCard(
     val (emoji, description) = describeWeather(if (isToday) weather.currentCode ?: day.code else day.code)
 
     Surface(
-        modifier = if (onClick != null) Modifier.clickable(onClickLabel = "Show $name", onClick = onClick) else Modifier,
+        modifier = if (onClick != null) {
+            Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClickLabel = "Show $name", onClick = onClick)
+        } else Modifier,
         shape = RoundedCornerShape(16.dp),
         color = lerp(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.colorScheme.surfaceContainerHighest, highlight),
     ) {

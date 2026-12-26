@@ -17,9 +17,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -49,9 +48,18 @@ private val GutterLeft = 34.dp
 private val GutterBottom = 18.dp
 private val PadTop = 6.dp
 
-/** Hourly temperature for yesterday, today and tomorrow on a shared 0–24h axis. Drag to read values. */
+/**
+ * Hourly temperature for yesterday, today and tomorrow on a shared 0–24h axis. Drag to read values;
+ * the hour being read ([selectedHour], 0..24, or null for none) is held by the caller so it can be cleared.
+ */
 @Composable
-fun TempChart(weather: Weather, modifier: Modifier = Modifier) {
+fun TempChart(
+    weather: Weather,
+    selectedHour: Int?,
+    onSelectHour: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val selectHour by rememberUpdatedState(onSelectHour)
     val colors = dayColors()
     val ink = MaterialTheme.colorScheme.onSurface
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
@@ -69,7 +77,6 @@ fun TempChart(weather: Weather, modifier: Modifier = Modifier) {
         }
     }
     val values = series.flatten().filterNotNull()
-    var selectedHour by remember(weather) { mutableStateOf<Int?>(null) }
 
     Column(modifier) {
         // Legend doubles as the readout for the selected hour.
@@ -107,7 +114,7 @@ fun TempChart(weather: Weather, modifier: Modifier = Modifier) {
                     val left = GutterLeft.toPx()
                     fun pick(x: Float) {
                         val frac = ((x - left) / (size.width - left)).coerceIn(0f, 1f)
-                        selectedHour = (frac * 24).roundToInt()
+                        selectHour((frac * 24).roundToInt())
                     }
                     awaitEachGesture {
                         val down = awaitFirstDown()
